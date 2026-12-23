@@ -111,3 +111,11 @@ on = ["scheduledbackups.postgresql.cnpg.io"]
 does = "Backups start again at the schedule's times."
 refuse = [{ when = { path = ".spec.suspend", not = ["true"] }, say = "It is not paused." }]
 patch = { spec = { suspend = false } }
+
+[[actions]]
+name = "Restart"
+key = "R"
+tag = "danger"
+on = ["clusters.postgresql.cnpg.io"]
+does = "Every instance restarts in turn, the primary last, which cuts its connections. With one instance, the database is down until it is back. If the database says primaryUpdateMethod switchover, another instance becomes the primary; if it says primaryUpdateStrategy supervised, the primary waits for you."
+patch = { metadata = { annotations = { "kubectl.kubernetes.io/restartedAt" = "{now}" } } }

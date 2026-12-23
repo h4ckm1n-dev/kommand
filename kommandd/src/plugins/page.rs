@@ -116,7 +116,8 @@ fn cell(c: &Column, rows: &[&Row]) -> Cell {
         };
     }
     let mut text = first.text(&c.path);
-    let empty = matches!(text.as_str(), "" | "[]");
+    // `yes` says a thing is on: a field that says false is as good as absent
+    let empty = matches!(text.as_str(), "" | "[]") || (c.yes.is_some() && text == "false");
     let tone = if c.tones.is_empty() {
         c.tone
             .clone()
@@ -491,6 +492,32 @@ mod tests {
             parent: None,
             res: Some("acme.dev/v1/things".into()),
         }
+    }
+
+    #[test]
+    fn a_field_that_says_false_is_off() {
+        let c = Column {
+            name: "STATE".into(),
+            path: ".spec.paused".into(),
+            yes: Some("paused".into()),
+            no: Some("on".into()),
+            ..Default::default()
+        };
+        let say = |spec: Value| {
+            let at = json!({ "spec": spec });
+            cell(
+                &c,
+                &[&Row {
+                    at,
+                    parent: None,
+                    res: None,
+                }],
+            )
+            .text
+        };
+        assert_eq!(say(json!({"paused": true})), "paused");
+        assert_eq!(say(json!({"paused": false})), "on");
+        assert_eq!(say(json!({})), "on");
     }
 
     #[test]

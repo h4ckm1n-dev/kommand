@@ -40,6 +40,9 @@ fn hole(name: &str, row: &Row, options: &BTreeMap<String, Value>) -> Option<Valu
     if name == "null" {
         return Some(Value::Null);
     }
+    if name == "." {
+        return Some(row.at.clone()); // the element itself, in a list of texts
+    }
     if name.starts_with(['.', '^']) {
         let l = row.get(name);
         return match l[..] {
@@ -193,15 +196,19 @@ struct Plan {
     patch: Option<Value>,
     delete: bool,
     create: Option<Value>,
-    /// The whole list of conditions, with the resourceVersion read.
+    /// A patch of its status, with the resourceVersion read: for a condition, the whole list of them.
     status: Option<Value>,
+    /// Only the last of these conditions is new: the others are sent as they are.
+    one_condition: bool,
 }
 
-fn plan(a: &Action, row: &Row, chosen: &Chosen) -> Result<Plan, String> {
+/// `now`: what `{now}` stands for, the time when it is sent, a word when it is shown.
+fn plan(a: &Action, row: &Row, chosen: &Chosen, now: &str) -> Result<Plan, String> {
     if let Some(why) = refused(a, row) {
         return Err(why.into());
     }
-    let values = options(a, row, chosen)?;
+    let mut values = options(a, row, chosen)?;
+    values.insert("now".into(), json!(now));
     let mut patch = a.patch.as_ref().and_then(|t| fill(t, row, &values));
     if !a.add_finalizers.is_empty() || !a.remove_finalizers.is_empty() {
         let mut l: Vec<String> = row
@@ -228,7 +235,10 @@ fn plan(a: &Action, row: &Row, chosen: &Chosen) -> Result<Plan, String> {
     if let Some(c) = &mut create {
         c["metadata"]["namespace"] = row.at["metadata"]["namespace"].clone();
     }
-    let status = a.condition.as_ref().map(|c| {
+    let version = json!({"resourceVersion": row.at["metadata"]["resourceVersion"]});
+    let status = a.status.as_ref().and_then(|t| fill(t, row, &values));
+    let status = status.map(|s| json!({"metadata": version, "status": s}));
+    let condition = a.condition.as_ref().map(|c| {
         let mut l: Vec<Value> = row.get(".status.conditions[*]").into_iter().cloned().collect();
         l.retain(|x| x["type"] != c.kind.as_str());
         let mut new = json!({"type": c.kind, "status": c.status, "reason": c.reason, "message": c.message,
@@ -237,13 +247,14 @@ fn plan(a: &Action, row: &Row, chosen: &Chosen) -> Result<Plan, String> {
             new["observedGeneration"] = g.clone();
         }
         l.push(new);
-        json!({"metadata": {"resourceVersion": row.at["metadata"]["resourceVersion"]}, "status": {"conditions": l}})
+        json!({"metadata": version, "status": {"conditions": l}})
     });
     Ok(Plan {
         patch,
         delete: a.delete,
         create,
-        status,
+        status: status.or(condition),
+        one_condition: a.condition.is_some(),
     })
 }
 
@@ -274,12 +285,15 @@ impl Plan {
         if let Some(c) = self
             .status
             .as_ref()
+            .filter(|_| self.one_condition)
             .and_then(|s| s["status"]["conditions"].as_array()?.last())
         {
             let mut c = c.clone();
             c.as_object_mut().map(|o| o.remove("lastTransitionTime")); // now
             let c = serde_yaml::to_string(&c).unwrap_or_default();
             out.push(format!("Sets on {what}:\n{}", c.trim_end()));
+        } else if let Some(s) = &self.status {
+            out.push(format!("Changes {what}:\n{}", shown(s).trim_end()));
         }
         if self.delete {
             out.push(format!("Deletes {what}"));
@@ -345,14 +359,15 @@ pub async fn act(
         parent: None,
         res: None,
     };
-    let plan = plan(a, &row, &b.options).map_err(|m| plain(StatusCode::CONFLICT, &m, &m))?;
+    let planned =
+        |now: &str| plan(a, &row, &b.options, now).map_err(|m| plain(StatusCode::CONFLICT, &m, &m));
     let what = label(&res, &b.ns, &b.name);
-    let sends = plan.said(&what);
+    let sends = planned("the time it is sent")?.said(&what);
     if b.dry {
         let managed = state
             .triage
             .argo_app(&b.ctx, &res.kind, &b.ns, &b.name)
-            .filter(|_| plan.create.is_none());
+            .filter(|_| a.create.is_none());
         let warning = managed.map(|(app, heals)| {
             format!(
                 "Argo CD manages this object ({app}): {}",
@@ -375,6 +390,8 @@ pub async fn act(
         return Err(plain(StatusCode::CONFLICT, m, m));
     }
 
+    // with fractions: some products only see a request whose date differs from the last one
+    let plan = planned(&Timestamp::now().to_string())?;
     let client = state.kube.client(&b.ctx).await.map_err(read::down)?;
     let api = api_for(client.clone(), &res, &b.ns)?;
     if let Some(patch) = &plan.patch {
@@ -461,6 +478,10 @@ mod tests {
             parent: None,
             res: None,
         }
+    }
+
+    fn plan(a: &Action, row: &Row, chosen: &Chosen) -> Result<Plan, String> {
+        super::plan(a, row, chosen, "2026-01-02T03:04:05Z")
     }
 
     fn chosen(v: Value) -> Chosen {
@@ -602,6 +623,69 @@ mod tests {
     }
 
     #[test]
+    fn a_status_is_changed_and_shown_whole_and_now_is_a_date() {
+        let p = parse("rollouts", include_str!("../../plugins/rollouts.toml")).unwrap();
+        let find = |n: &str| p.actions.iter().find(|a| a.name == n).unwrap();
+        let row = |status: Value| Row {
+            at: json!({"metadata": {"resourceVersion": "7"}, "spec": {}, "status": status}),
+            parent: None,
+            res: None,
+        };
+        let paused =
+            row(json!({"phase": "Paused", "pauseConditions": [{"reason": "CanaryPauseStep"}]}));
+        let s = plan(find("Promote"), &paused, &chosen(json!({}))).unwrap();
+        assert_eq!(
+            s.status,
+            Some(
+                json!({"metadata": {"resourceVersion": "7"}, "status": {"pauseConditions": null}})
+            )
+        );
+        assert!(s.said("Rollout web")[0].contains("pauseConditions: null"));
+        assert!(plan(
+            find("Promote"),
+            &row(json!({"phase": "Healthy"})),
+            &chosen(json!({}))
+        )
+        .is_err());
+        // a list of conditions in a `status` is shown whole, not its last one
+        let mut a = find("Promote").clone();
+        a.status =
+            Some(toml::from_str("conditions = [{ type = \"A\" }, { type = \"B\" }]").unwrap());
+        let said = plan(&a, &paused, &chosen(json!({}))).unwrap().said("x");
+        assert!(said[0].contains("type: A") && said[0].contains("type: B"));
+        let r = plan(find("Restart the pods"), &paused, &chosen(json!({}))).unwrap();
+        assert_eq!(
+            r.patch.unwrap()["spec"]["restartAt"],
+            "2026-01-02T03:04:05Z"
+        );
+    }
+
+    #[test]
+    fn a_second_test_must_pass_too() {
+        let p = parse("eso", include_str!("../../plugins/externalsecrets.toml")).unwrap();
+        let can = |spec: Value| {
+            let at = json!({"metadata": {"resourceVersion": "7"}, "spec": spec});
+            let row = Row {
+                at,
+                parent: None,
+                res: None,
+            };
+            plan(&p.actions[0], &row, &chosen(json!({}))).is_ok()
+        };
+        assert!(can(json!({"refreshInterval": "1h"})));
+        assert!(
+            !can(json!({"refreshInterval": "0s"})),
+            "it would do nothing"
+        );
+        assert!(can(
+            json!({"refreshInterval": "0s", "refreshPolicy": "OnChange"})
+        ));
+        assert!(!can(
+            json!({"refreshInterval": "1h", "refreshPolicy": "CreatedOnce"})
+        ));
+    }
+
+    #[test]
     fn automatic_sync_off_removes_it() {
         let on = app(json!({"spec": {"syncPolicy": {"automated": {"prune": true}}}}));
         let p = plan(&argo("Automatic sync off"), &on, &chosen(json!({})))
@@ -642,6 +726,7 @@ mod tests {
                 .patch
                 .iter()
                 .chain(&a.create)
+                .chain(&a.status)
                 .map(|t| t.to_string())
                 .collect::<String>();
             for c in HOLE
@@ -649,7 +734,7 @@ mod tests {
                 .filter(|c| !c[1].contains(['"', '=', ' ']))
             {
                 let known = c[1].starts_with(['.', '^'])
-                    || &c[1] == "null"
+                    || ["null", "now"].contains(&&c[1])
                     || a.options
                         .iter()
                         .any(|o| o.name == c[1].split('.').next().unwrap());

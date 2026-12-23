@@ -13,6 +13,8 @@ kinds = ["schedules.velero.io"]
 kinds = ["backupstoragelocations.velero.io"]
 [sources.restores]
 kinds = ["restores.velero.io"]
+[sources.deletions]
+kinds = ["deletebackuprequests.velero.io"]
 
 [[cards]]
 title = "Backups"
@@ -28,6 +30,15 @@ from = "storage"
 by = ".status.phase"
 tones = { Available = "ok", "*" = "bad" }
 opens = "Storage"
+
+[[cards]]
+title = "Deletions"
+from = "deletions"
+opens = "Deletions"
+parts = [
+  { label = "failed", tone = "bad", when = { path = ".status.errors", there = true } },
+  { label = "under way", tone = "warn", when = { path = ".status.phase", not = ["Processed"] } },
+]
 
 [[tables]]
 title = "Backups"
@@ -81,12 +92,24 @@ columns = [{ name = "Provider", path = ".spec.provider" }, { name = "Folder", pa
 title = "Restores"
 from = "restores"
 sort = ["-ENDED", "NAME"]
-empty = "No restore was ever made: nothing proves that these backups can be restored."
+empty = "No restore is recorded: nothing here proves that these backups can be restored."
 columns = [
   { name = "NAME", path = ".metadata.name" },
   { name = "FROM", path = ".spec.backupName" },
   { name = "STATE", path = ".status.phase", tones = { Completed = "ok", Failed = "bad", PartiallyFailed = "bad", FailedValidation = "bad", "*" = "warn" } },
   { name = "ENDED", path = ".status.completionTimestamp", as = "age" },
+]
+
+[[tables]]
+title = "Deletions"
+from = "deletions"
+sort = ["!WHY IT FAILED", "BACKUP"]
+empty = "No deletion is under way, and none failed. Those that succeed leave no trace."
+columns = [
+  { name = "BACKUP", path = ".spec.backupName" },
+  { name = "STATE", path = ".status.phase", no = "waiting" },
+  { name = "WHY IT FAILED", path = ".status.errors[*]", tone = "bad" },
+  { name = "ASKED", path = ".metadata.creationTimestamp", as = "age" },
 ]
 
 [[actions]]
@@ -118,3 +141,33 @@ on = ["schedules.velero.io"]
 does = "Backups start again at the schedule's times."
 refuse = [{ when = { path = ".spec.paused", not = ["true"] }, say = "It is not paused." }]
 patch = { spec = { paused = false } }
+
+[[actions]]
+name = "Restore"
+key = "r"
+tag = "danger"
+on = ["backups.velero.io"]
+does = "Creates again what this backup holds and the cluster no longer has. An object that is still there is not put back to its old state (a ServiceAccount gets back what it lacks)."
+refuse = [{ when = { path = ".status.phase", not = ["Completed", "PartiallyFailed"] }, say = "This backup is not finished, or failed: there is nothing sure to restore." }]
+options = [
+  { name = "namespaces", label = "Namespaces to restore", pick = ".spec.includedNamespaces[*]", show = "{.}", many = true },
+  { name = "volumes", label = "Volumes from snapshots too", on = true },
+]
+[actions.create]
+apiVersion = "velero.io/v1"
+kind = "Restore"
+metadata = { generateName = "{.metadata.name}-" }
+spec = { backupName = "{.metadata.name}", includedNamespaces = "{namespaces}", restorePVs = "{volumes}" }
+
+[[actions]]
+name = "Delete the backup"
+key = "D"
+tag = "danger"
+on = ["backups.velero.io"]
+does = "Velero deletes this backup, its files, its volume snapshots and the record of its restores. Nothing can be restored from it any more. If it fails, Deletions says why."
+refuse = [{ when = { path = ".status.phase", is = ["InProgress", "Deleting"] }, say = "It is being made or deleted." }]
+[actions.create]
+apiVersion = "velero.io/v1"
+kind = "DeleteBackupRequest"
+metadata = { generateName = "{.metadata.name}-" }
+spec = { backupName = "{.metadata.name}" }

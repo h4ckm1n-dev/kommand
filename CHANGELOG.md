@@ -11,5 +11,5 @@ The first public version, 0.1.0, will hold:
 - **Logs** of up to 200 containers across namespaces, and **terminals** that outlive the window.
 - **Nodes** with a drain plan, **Helm**, and **Security**.
 - **Kommander**, `⌘K`: more than 60 commands.
-- **Tools**: a page for each product found on the cluster, 12 of them known, and plugins to add others.
+- **Tools**: a page for each product found on the cluster, 19 of them known, and plugins to add others.
 - Production, strict and read-only modes, enforced by the daemon.

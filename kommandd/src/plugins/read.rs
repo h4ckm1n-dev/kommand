@@ -7,10 +7,12 @@ use std::time::Duration;
 use axum::{http::StatusCode, response::Response};
 use k8s_openapi::api::core::v1::Pod;
 use kube::api::{Api, ListParams, LogParams};
+use kube::core::DynamicObject;
 use serde_json::{json, Value};
 
 use super::{either, kind, Plugin, Source, Test};
 use crate::custom::{pick, steps, Step};
+use crate::discovery::ResourceInfo;
 use crate::objects::{list_kept, API_TIMEOUT};
 use crate::server::{failure, AppState};
 
@@ -74,6 +76,10 @@ impl Row {
     }
 
     pub fn passes(&self, t: &Test) -> bool {
+        self.passes_one(t) && t.and.as_ref().is_none_or(|t| self.passes(t))
+    }
+
+    fn passes_one(&self, t: &Test) -> bool {
         match t.there {
             Some(want) => self.get(&t.path).is_empty() != want,
             None if !t.not.is_empty() => !self
@@ -158,12 +164,12 @@ fn paths(p: &Plugin, source: &str, s: &Source) -> Vec<Vec<Step>> {
             c.parts
                 .iter()
                 .filter_map(|x| x.when.as_ref())
-                .map(|t| t.path.as_str()),
+                .flat_map(Test::paths),
         );
     }
     for t in p.tables.iter().filter(|t| t.from == source) {
         l.extend(t.group.as_deref());
-        l.extend(t.only.as_ref().map(|t| t.path.as_str()));
+        l.extend(t.only.iter().flat_map(Test::paths));
         l.extend(t.columns.iter().map(|c| c.path.as_str()));
         if t.group.is_some() {
             // a group's detail is made of its rows, which are not read again
@@ -177,7 +183,7 @@ fn paths(p: &Plugin, source: &str, s: &Source) -> Vec<Vec<Step>> {
                 t.sections
                     .iter()
                     .filter_map(|s| s.only.as_ref())
-                    .map(|t| t.path.as_str()),
+                    .flat_map(Test::paths),
             );
             let objects = t.sections.iter().filter_map(|s| s.object.as_ref());
             l.extend(
@@ -219,6 +225,17 @@ pub(super) async fn pods(
         .items)
 }
 
+/// Whether there is an object of this kind.
+pub(super) async fn any(state: &AppState, ctx: &str, res: &ResourceInfo) -> bool {
+    let Ok(client) = state.kube.client(ctx).await else {
+        return false;
+    };
+    let api: Api<DynamicObject> = Api::all_with(client, &res.api_resource());
+    let one = ListParams::default().limit(1);
+    let l = tokio::time::timeout(API_TIMEOUT, api.list_metadata(&one)).await;
+    matches!(l, Ok(Ok(l)) if !l.items.is_empty())
+}
+
 /// A log line as an object: JSON as it is, else Falco's own text ("10:00:00.1: Warning Shell (user=…)").
 fn line(text: &str, pod: &Pod) -> Option<Value> {
     let mut v = match serde_json::from_str::<Value>(text) {
@@ -257,6 +274,7 @@ pub(super) async fn sources(
     p: &Plugin,
 ) -> Result<(BTreeMap<String, Vec<Row>>, Vec<String>, Option<Running>), Response> {
     let kinds = state.kube.resources(ctx, false).await.map_err(down)?;
+    let silent = state.kube.silent(ctx);
     let client = state.kube.client(ctx).await.map_err(down)?;
     let (mut out, mut notes) = (BTreeMap::new(), Vec::new());
     let needed = p.sources.values().any(|s| s.running) || p.cards.iter().any(|c| c.covers);
@@ -325,7 +343,13 @@ pub(super) async fn sources(
         }
         let wanted = paths(p, name, s);
         for k in &s.kinds {
-            let Some(res) = kind(&kinds, k) else { continue };
+            let Some(res) = kind(&kinds, k) else {
+                let group = super::group_of(k);
+                if silent.iter().any(|g| g == group) {
+                    notes.push(format!("{group} did not answer: this page is incomplete."));
+                }
+                continue;
+            };
             // what is left is still true: the page shows it, and says what is missing
             // in a namespace too, what is for the whole cluster counts: it applies there
             let at = if res.namespaced { ns } else { "" };

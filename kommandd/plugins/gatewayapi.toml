@@ -1,0 +1,123 @@
+name = "Gateway API"
+about = "The gateways of this cluster, the routes that go through them, and what was refused"
+every = 30
+
+# k3s brings these kinds to every cluster: a page only where one is used
+[detect]
+kinds = ["gateways.gateway.networking.k8s.io"]
+used = true
+
+[sources.gateways]
+kinds = ["gateways.gateway.networking.k8s.io"]
+[sources.classes]
+kinds = ["gatewayclasses.gateway.networking.k8s.io"]
+[sources.routes]
+kinds = [
+  "httproutes.gateway.networking.k8s.io", "grpcroutes.gateway.networking.k8s.io", "tlsroutes.gateway.networking.k8s.io",
+  "tcproutes.gateway.networking.k8s.io", "udproutes.gateway.networking.k8s.io",
+]
+
+[[cards]]
+title = "Gateways"
+from = "gateways"
+opens = "Gateways"
+parts = [
+  { label = "working", tone = "ok", when = { path = ".status.conditions[?(@.type=='Programmed')].status", is = ["True"] } },
+  { label = "not working", tone = "bad", when = { path = ".status.conditions[?(@.type=='Programmed')].status", not = ["True"] } },
+]
+[[cards]]
+title = "Routes"
+from = "routes"
+opens = "Routes"
+parts = [
+  { label = "accepted", tone = "ok", when = { path = ".status.parents[*].conditions[?(@.type=='Accepted')].status", is = ["True"] } },
+  { label = "refused by a gateway", tone = "bad", when = { path = ".status.parents[*].conditions[?(@.type=='Accepted')].status", is = ["False"] } },
+  { label = "that no gateway answered", tone = "bad", when = { path = ".status.parents[*]", there = false } },
+  { label = "to a Service they can't use", tone = "bad", when = { path = ".status.parents[*].conditions[?(@.type=='ResolvedRefs')].status", is = ["False"] } },
+]
+
+[[tables]]
+title = "Gateways"
+from = "gateways"
+sort = ["!WORKS", "NAME"]
+empty = "No gateway."
+columns = [
+  { name = "NAME", path = ".metadata.name" },
+  { name = "IN", path = ".metadata.namespace" },
+  { name = "WORKS", path = ".status.conditions[?(@.type=='Programmed')].status", tones = { True = "ok", "*" = "bad" }, no = "no answer" },
+  { name = "ADDRESS", path = ".status.addresses[*].value", no = "none yet" },
+  { name = "PORTS", path = ".spec.listeners[*].port" },
+  { name = "CLASS", path = ".spec.gatewayClassName" },
+]
+[[tables.sections]]
+title = "Gateway"
+columns = [
+  { name = "Accepted", path = ".status.conditions[?(@.type=='Accepted')].message | .status.conditions[?(@.type=='Accepted')].reason" },
+  { name = "Working", path = ".status.conditions[?(@.type=='Programmed')].message | .status.conditions[?(@.type=='Programmed')].reason" },
+]
+[[tables.sections]]
+title = "Listens on"
+each = ".spec.listeners[*]"
+columns = [
+  { name = "NAME", path = ".name" },
+  { name = "PORT", path = ".port" },
+  { name = "PROTOCOL", path = ".protocol" },
+  { name = "HOST", path = ".hostname", no = "any" },
+  { name = "CERTIFICATE", path = ".tls.certificateRefs[*].name" },
+  { name = "ROUTES FROM", path = ".allowedRoutes.namespaces.from", no = "Same" },
+]
+[[tables.sections]]
+title = "What each says"
+each = ".status.listeners[*]"
+columns = [
+  { name = "NAME", path = ".name" },
+  { name = "ROUTES", path = ".attachedRoutes", no = "0" },
+  { name = "WORKS", path = ".conditions[?(@.type=='Programmed')].status", tones = { True = "ok", "*" = "bad" }, no = "unknown" },
+  { name = "WHY", path = ".conditions[?(@.type=='Programmed')].message | .conditions[?(@.type=='Programmed')].reason" },
+]
+
+[[tables]]
+title = "Routes"
+from = "routes"
+sort = ["!ACCEPTED", "!SERVICES", "NAME"]
+empty = "No route: the gateways send nothing anywhere."
+columns = [
+  { name = "NAME", path = ".metadata.name" },
+  { name = "KIND", path = ".kind" },
+  { name = "IN", path = ".metadata.namespace" },
+  { name = "ACCEPTED", path = ".status.parents[*].conditions[?(@.type=='Accepted')].status", tones = { True = "ok", "*" = "bad" }, no = "no answer" },
+  { name = "SERVICES", path = ".status.parents[*].conditions[?(@.type=='ResolvedRefs')].reason", tones = { ResolvedRefs = "ok", "*" = "bad" } },
+  { name = "HOSTS", path = ".spec.hostnames[*]", no = "any" },
+  { name = "THROUGH", path = ".spec.parentRefs[*].name" },
+  { name = "GOES TO", path = ".spec.rules[*].backendRefs[*].name" },
+]
+[[tables.sections]]
+title = "Rules"
+each = ".spec.rules[*]"
+columns = [
+  { name = "PATH", path = ".matches[*].path.value | .matches[*].method.service", no = "/" },
+  { name = "GOES TO", path = ".backendRefs[*].name", no = "no Service" },
+  { name = "PORT", path = ".backendRefs[*].port" },
+  { name = "WEIGHTS", path = ".backendRefs[*].weight" },
+]
+[[tables.sections]]
+title = "What each gateway says"
+each = ".status.parents[*]"
+columns = [
+  { name = "GATEWAY", path = ".parentRef.name" },
+  { name = "LISTENER", path = ".parentRef.sectionName", no = "all" },
+  { name = "ACCEPTED", path = ".conditions[?(@.type=='Accepted')].status", tones = { True = "ok", "*" = "bad" } },
+  { name = "WHY", path = ".conditions[?(@.type=='Accepted')].message | .conditions[?(@.type=='Accepted')].reason" },
+  { name = "SERVICES", path = ".conditions[?(@.type=='ResolvedRefs')].message | .conditions[?(@.type=='ResolvedRefs')].reason" },
+]
+
+[[tables]]
+title = "Classes"
+from = "classes"
+sort = ["!ACCEPTED", "NAME"]
+empty = "No class: no gateway can be made."
+columns = [
+  { name = "NAME", path = ".metadata.name" },
+  { name = "ACCEPTED", path = ".status.conditions[?(@.type=='Accepted')].status", tones = { True = "ok", "*" = "bad" }, no = "no answer" },
+  { name = "BY", path = ".spec.controllerName" },
+]

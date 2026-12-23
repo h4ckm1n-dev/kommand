@@ -29,7 +29,7 @@ use crate::discovery::ResourceInfo;
 use crate::server::{known_ctx, AppState};
 
 /// (id, file). One more file here is one more product.
-const SHIPPED: [(&str, &str); 12] = [
+const SHIPPED: [(&str, &str); 19] = [
     ("argocd", include_str!("../../plugins/argocd.toml")),
     ("trivy", include_str!("../../plugins/trivy.toml")),
     ("kyverno", include_str!("../../plugins/kyverno.toml")),
@@ -54,6 +54,16 @@ const SHIPPED: [(&str, &str); 12] = [
         include_str!("../../plugins/victoriametrics.toml"),
     ),
     ("k3s", include_str!("../../plugins/k3s.toml")),
+    ("prometheus", include_str!("../../plugins/prometheus.toml")),
+    ("flux", include_str!("../../plugins/flux.toml")),
+    (
+        "externalsecrets",
+        include_str!("../../plugins/externalsecrets.toml"),
+    ),
+    ("keda", include_str!("../../plugins/keda.toml")),
+    ("longhorn", include_str!("../../plugins/longhorn.toml")),
+    ("gatewayapi", include_str!("../../plugins/gatewayapi.toml")),
+    ("rollouts", include_str!("../../plugins/rollouts.toml")),
 ];
 const MAX_FILE: u64 = 256 * 1024;
 /// Keys the page keeps for itself: moving, opening, reading, leaving.
@@ -97,6 +107,8 @@ pub struct Detect {
     pub kinds: Vec<String>,
     /// A label selector.
     pub pods: Option<String>,
+    /// Only if there is an object of these kinds: some come with every cluster, used or not.
+    pub used: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -121,6 +133,16 @@ pub struct Test {
     pub is: Vec<String>,
     pub not: Vec<String>,
     pub there: Option<bool>,
+    /// Another one that must pass too.
+    pub and: Option<Box<Test>>,
+}
+
+impl Test {
+    pub fn paths(&self) -> Vec<&str> {
+        let mut l = vec![self.path.as_str()];
+        l.extend(self.and.iter().flat_map(|t| t.paths()));
+        l
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -239,13 +261,16 @@ pub struct Action {
     /// What will happen, in a sentence.
     pub does: String,
     /// A merge patch of the object. A text that is just `{…}` becomes that value, with its type:
-    /// `{.spec.x}` a field of the object (left out when absent), `{name}` an option, `{null}` nothing.
+    /// `{.spec.x}` a field of the object (left out when absent), `{name}` an option, `{null}` nothing,
+    /// `{now}` the time it is sent.
     pub patch: Option<toml::Value>,
+    /// The same, on the status of the object: how some products are asked something.
+    pub status: Option<toml::Value>,
     /// A new object of the product, in the object's namespace. Same texts.
     pub create: Option<toml::Value>,
     #[serde(default)]
     pub delete: bool,
-    /// A condition of its status to set, the others kept: how some products are asked something.
+    /// A condition of its status to set, the others kept.
     pub condition: Option<Condition>,
     /// Finalizers to set or take off, the others kept.
     #[serde(default)]
@@ -347,6 +372,11 @@ const POWERFUL: [&str; 26] = [
 
 /// What a file dropped by someone may not do, though a shipped one may.
 fn guard(p: &mut Plugin) -> Result<()> {
+    let own: HashSet<&str> = p.detect.kinds.iter().map(|k| group_of(k)).collect();
+    ensure!(
+        p.actions.is_empty() || own.len() == 1,
+        "a plugin with actions is for one product: the kinds of [detect] must share one API group"
+    );
     for a in &mut p.actions {
         for g in a.on.iter().map(|k| group_of(k)) {
             ensure!(
@@ -357,6 +387,16 @@ fn guard(p: &mut Plugin) -> Result<()> {
         }
         a.tag = Tag::Danger;
     }
+    Ok(())
+}
+
+fn one_of(t: &Test) -> Result<()> {
+    let said = [!t.is.is_empty(), !t.not.is_empty(), t.there.is_some()];
+    ensure!(
+        said.iter().filter(|x| **x).count() == 1,
+        "a test on {} needs one of `is`, `not` and `there`",
+        t.path
+    );
     Ok(())
 }
 
@@ -424,13 +464,12 @@ pub fn parse(id: &str, text: &str) -> Result<Plugin> {
         Ok(())
     };
     let test = |t: &Test| -> Result<()> {
-        path(&t.path)?;
-        let said = [!t.is.is_empty(), !t.not.is_empty(), t.there.is_some()];
-        ensure!(
-            said.iter().filter(|x| **x).count() == 1,
-            "a test on {} needs one of `is`, `not` and `there`",
-            t.path
-        );
+        t.paths().into_iter().try_for_each(&path)?;
+        let mut t = Some(t);
+        while let Some(one) = t {
+            one_of(one)?;
+            t = one.and.as_deref();
+        }
         Ok(())
     };
     let columns = |l: &[Column], sort: &[String]| -> Result<()> {
@@ -525,10 +564,6 @@ pub fn parse(id: &str, text: &str) -> Result<Plugin> {
         .with_context(|| format!("table {:?}", t.title))?;
     }
     let own: HashSet<&str> = p.detect.kinds.iter().map(|k| group_of(k)).collect();
-    ensure!(
-        p.actions.is_empty() || own.len() == 1,
-        "a plugin with actions is for one product: the kinds of [detect] must share one API group"
-    );
     let mut keys = HashSet::new();
     for a in &p.actions {
         (|| {
@@ -548,6 +583,7 @@ pub fn parse(id: &str, text: &str) -> Result<Plugin> {
             );
             let does = [
                 a.condition.is_some(),
+                a.status.is_some(),
                 a.patch.is_some()
                     || !a.add_finalizers.is_empty()
                     || !a.remove_finalizers.is_empty()
@@ -556,7 +592,7 @@ pub fn parse(id: &str, text: &str) -> Result<Plugin> {
             ];
             ensure!(
                 does.iter().filter(|x| **x).count() == 1,
-                "needs `patch`, `delete`, `create` or `condition`"
+                "needs `patch`, `delete`, `create`, `status` or `condition`"
             );
             for k in &a.on {
                 ensure!(
@@ -569,7 +605,11 @@ pub fn parse(id: &str, text: &str) -> Result<Plugin> {
                     "a plugin can only change its own product's kinds, not {k}"
                 );
             }
-            for (what, t) in [("patch", &a.patch), ("create", &a.create)] {
+            for (what, t) in [
+                ("patch", &a.patch),
+                ("create", &a.create),
+                ("status", &a.status),
+            ] {
                 let table = |t: &toml::Value| {
                     t.is_table() && t.get("metadata").is_none_or(toml::Value::is_table)
                 };
@@ -596,7 +636,7 @@ pub fn parse(id: &str, text: &str) -> Result<Plugin> {
             }
             for o in &a.options {
                 ensure!(
-                    word(&o.name) && o.name != "null",
+                    word(&o.name) && !["null", "now"].contains(&o.name.as_str()),
                     "option {:?}: letters, digits, - and _ only",
                     o.name
                 );
@@ -691,10 +731,17 @@ pub async fn list(
         .resources(&q.ctx, false)
         .await
         .map_err(read::down)?;
+    let silent = state.kube.silent(&q.ctx);
     let (plugins, bad) = all(&state.config().home);
     let mut out = Vec::new();
     for p in plugins {
-        let mut there = p.detect.kinds.iter().any(|k| kind(&kinds, k).is_some());
+        // an API of the product that didn't answer: it is there, and its page says what is missing
+        let mut there = !p.detect.used
+            && (p.detect.kinds.iter()).any(|k| silent.iter().any(|g| g == group_of(k)));
+        for k in p.detect.kinds.iter().filter_map(|k| kind(&kinds, k)) {
+            // access refused, or no answer: not known to be used
+            there = there || !p.detect.used || read::any(&state, &q.ctx, k).await;
+        }
         if let (false, Some(sel)) = (there, &p.detect.pods) {
             // access refused, or no answer: the product isn't known to be there
             there = read::pods(&state, &q.ctx, "", sel, 1)
@@ -727,7 +774,7 @@ mod tests {
     fn the_guides_example_is_valid() {
         let doc = include_str!("../../../docs/plugins.md");
         let toml = doc.split("```toml\n").nth(1).unwrap();
-        parse("keda", toml.split("```").next().unwrap()).unwrap();
+        parse("kafka", toml.split("```").next().unwrap()).unwrap();
     }
 
     const OK: &str = r#"
