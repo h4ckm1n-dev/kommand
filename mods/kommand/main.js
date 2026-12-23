@@ -20,6 +20,8 @@ import * as metrics from "./views/metrics.js";
 import * as helm from "./views/helm.js";
 import * as upgrade from "./views/upgrade.js";
 import * as security from "./views/security.js";
+import * as tool from "./views/tool.js";
+import * as choose from "./views/choose.js";
 import * as text from "./views/text.js";
 import * as seal from "./views/seal.js";
 import * as custom from "./views/custom.js";
@@ -36,7 +38,7 @@ import * as pane from "./views/pane.js";
 import * as containers from "./views/containers.js";
 import * as files from "./views/files.js";
 
-const VIEWS = { side, bar, picker, resources, confirm, detail, triage, apps, history, edit, forwards, drain, metrics, helm, upgrade, security, text, seal, custom, help, logs, themes, settings, run: runs, term, terminal: term, pane, containers, files };
+const VIEWS = { side, bar, picker, resources, confirm, detail, triage, apps, history, edit, forwards, drain, metrics, helm, upgrade, security, tool, choose, text, seal, custom, help, logs, themes, settings, run: runs, term, terminal: term, pane, containers, files };
 
 export default class Kommand extends View {
   init(_props, cx) {

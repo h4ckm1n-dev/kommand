@@ -2,7 +2,7 @@
 //! every rule is tested on YAML fixtures (`tests/triage_rules.rs`).
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use k8s_openapi::api::batch::v1::Job;
 use k8s_openapi::api::core::v1::{ContainerStatus, Node, Pod};
@@ -11,6 +11,9 @@ use k8s_openapi::jiff::Timestamp;
 use regex::Regex;
 use serde::Serialize;
 use serde_json::Value;
+
+use super::{tools::Found, upkeep};
+use crate::apps::{Claim, Route, Service, Workload};
 
 /// A pod waiting to be scheduled for longer than this is an incident.
 pub const PENDING_AFTER_S: i64 = 60;
@@ -93,6 +96,13 @@ pub struct Snapshot<'a> {
     pub jobs: Vec<&'a Job>,
     pub certificates: Vec<&'a Value>,
     pub applications: Vec<&'a Value>,
+    /// Deployments, StatefulSets, DaemonSets and CronJobs, slimmed down.
+    pub workloads: Vec<&'a Workload>,
+    pub services: Vec<&'a Service>,
+    /// Empty while what they lead to isn't all read: a Service not listed yet isn't missing.
+    pub routes: Vec<&'a Route>,
+    pub claims: Vec<&'a Claim>,
+    pub found: Arc<Found>,
 }
 
 /// Every incident, most urgent first.
@@ -113,9 +123,11 @@ pub fn evaluate(s: &Snapshot, now: i64) -> Vec<Incident> {
         .collect();
     let mut out = pods(s, now, &jobs, &argo);
     out.extend(s.nodes.iter().flat_map(|n| node(n)));
-    out.extend(failed_jobs(&s.jobs, &argo));
+    out.extend(failed_jobs(s, &argo));
     out.extend(s.certificates.iter().filter_map(|c| certificate(c, now)));
     out.extend(s.applications.iter().flat_map(|a| application(a)));
+    let more = upkeep::rules(s, now, &argo, &out);
+    out.extend(more);
     out.sort_by(|a, b| {
         (a.severity, std::cmp::Reverse(a.count), &a.title).cmp(&(
             b.severity,
@@ -137,7 +149,7 @@ pub(crate) fn r(kind: &str, res: Option<&str>, ns: Option<&str>, name: &str) -> 
     }
 }
 
-fn link(obj: Ref, note: Option<String>) -> Link {
+pub(super) fn link(obj: Ref, note: Option<String>) -> Link {
     Link { obj, note }
 }
 
@@ -153,7 +165,11 @@ pub(crate) fn str_at<'a>(v: &'a Value, path: &str) -> Option<&'a str> {
     v.pointer(path)?.as_str().filter(|s| !s.is_empty())
 }
 
-fn names(list: &[String]) -> String {
+pub(crate) fn time_at(v: &Value, path: &str) -> Option<i64> {
+    parse_ts(v.pointer(path)?)
+}
+
+pub(super) fn names(list: &[String]) -> String {
     let mut s = list
         .iter()
         .take(LIST_MAX)
@@ -166,7 +182,7 @@ fn names(list: &[String]) -> String {
     s
 }
 
-fn plural(n: impl Into<i64>, one: &str, many: &str) -> String {
+pub(super) fn plural(n: impl Into<i64>, one: &str, many: &str) -> String {
     let n = n.into();
     format!("{n} {}", if n == 1 { one } else { many })
 }
@@ -212,7 +228,7 @@ fn controller(m: &ObjectMeta) -> Option<(&str, &str)> {
 
 // ---- Argo CD: which app manages an object ----------------------------------------------------
 
-struct ArgoIndex<'a> {
+pub(super) struct ArgoIndex<'a> {
     by_object: HashMap<(String, String, String), &'a Value>,
 }
 
@@ -234,7 +250,7 @@ impl<'a> ArgoIndex<'a> {
     }
 
     /// The Argo app and its git source, as chain links.
-    fn links(&self, subject: &Ref) -> Vec<Link> {
+    pub(super) fn links(&self, subject: &Ref) -> Vec<Link> {
         let key = (
             subject.kind.clone(),
             subject.namespace.clone().unwrap_or_default(),
@@ -808,7 +824,8 @@ fn node(n: &Node) -> Vec<Incident> {
 
 // ---- jobs ---------------------------------------------------------------------------------
 
-fn failed_jobs(jobs: &[&Job], argo: &ArgoIndex) -> Vec<Incident> {
+fn failed_jobs(s: &Snapshot, argo: &ArgoIndex) -> Vec<Incident> {
+    let jobs = &s.jobs;
     // the newest job of each CronJob: an older failure is history, not an incident
     let mut newest: HashMap<(&str, &str), (&Time, &str)> = HashMap::new();
     for j in jobs {
@@ -839,12 +856,17 @@ fn failed_jobs(jobs: &[&Job], argo: &ArgoIndex) -> Vec<Incident> {
         let job = r("Job", Some("batch/v1/jobs"), Some(ns), name);
         let mut chain = vec![link(job.clone(), None)];
         let mut subject = job.clone();
+        let mut last_good = String::new();
+        if upkeep::owned_by_a_backup(j) {
+            continue; // told by the backup itself, whose latest run counts
+        }
         if let Some(("CronJob", cj)) = controller(&j.metadata) {
             if newest.get(&(ns, cj)).map(|e| e.1) != Some(name) {
                 continue;
             }
             subject = r("CronJob", Some("batch/v1/cronjobs"), Some(ns), cj);
             chain.push(link(subject.clone(), Some("last run".into())));
+            last_good = upkeep::last_good_backup(&s.workloads, ns, cj);
         }
         chain.extend(argo.links(&subject));
         let msg = c.message.clone().unwrap_or_default();
@@ -860,7 +882,7 @@ fn failed_jobs(jobs: &[&Job], argo: &ArgoIndex) -> Vec<Incident> {
             rule: "job_failed",
             severity: Severity::Warning,
             title: format!("{name} failed"),
-            cause: format!("The job {name} failed: {why}."),
+            cause: format!("The job {name} failed: {why}.{last_good}"),
             subject: job,
             target: None,
             chain,

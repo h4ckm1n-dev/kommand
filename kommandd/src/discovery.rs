@@ -3,10 +3,12 @@
 //! drops `shortNames`, which `find` needs (`po`, `deploy`).
 
 use anyhow::Result;
-use k8s_openapi::apimachinery::pkg::apis::meta::v1::APIResourceList;
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::{
+    APIGroup, APIResourceList, GroupVersionForDiscovery,
+};
 use serde::Serialize;
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
 pub struct ResourceInfo {
     /// `v1/pods` for the core group, `apps/v1/deployments` otherwise.
     pub id: String,
@@ -68,7 +70,18 @@ pub fn from_resource_list(group: &str, version: &str, list: &APIResourceList) ->
         .collect()
 }
 
-/// Query the cluster: core group plus the preferred version of every API group.
+/// The preferred version first; a group may serve some kinds in another one only.
+fn versions(g: &APIGroup) -> impl Iterator<Item = &GroupVersionForDiscovery> {
+    let first = g.preferred_version.as_ref();
+    let others = g
+        .versions
+        .iter()
+        .filter(move |v| first.is_none_or(|f| f.version != v.version));
+    first.into_iter().chain(others)
+}
+
+/// Query the cluster: core group plus every API group, each kind in the group's preferred version, or in
+/// the first other one that has it.
 /// Core group sorts first so `find` prefers it on ambiguous names (`events`).
 pub async fn list(client: &kube::Client) -> Result<Vec<ResourceInfo>> {
     let core = client.list_core_api_versions().await?;
@@ -84,14 +97,7 @@ pub async fn list(client: &kube::Client) -> Result<Vec<ResourceInfo>> {
         targets.push((String::new(), v.clone()));
     }
     for g in &groups.groups {
-        let ver = g
-            .preferred_version
-            .as_ref()
-            .or(g.versions.first())
-            .map(|v| v.version.clone());
-        if let Some(ver) = ver {
-            targets.push((g.name.clone(), ver));
-        }
+        targets.extend(versions(g).map(|v| (g.name.clone(), v.version.clone())));
     }
 
     let fetched = futures::future::join_all(targets.iter().map(|(group, ver)| async move {
@@ -106,10 +112,17 @@ pub async fn list(client: &kube::Client) -> Result<Vec<ResourceInfo>> {
     }))
     .await;
 
-    let mut out = Vec::new();
+    let mut out: Vec<ResourceInfo> = Vec::new();
     for (group, ver, res) in fetched {
         match res {
-            Ok(l) => out.extend(from_resource_list(group, ver, &l)),
+            Ok(l) => {
+                let mut l = from_resource_list(group, ver, &l);
+                l.retain(|r| {
+                    !out.iter()
+                        .any(|o| o.group == r.group && o.plural == r.plural)
+                });
+                out.extend(l);
+            }
             // An aggregated API that is down (metrics-server...) must not hide the rest.
             Err(e) if !group.is_empty() => {
                 tracing::warn!(group = %group, error = %e, "discovery: group skipped")
@@ -134,15 +147,16 @@ pub async fn find_kind(
     let Some(g) = groups.groups.iter().find(|g| g.name == group) else {
         return Ok(None);
     };
-    let Some(v) = g.preferred_version.as_ref().or(g.versions.first()) else {
-        return Ok(None);
-    };
-    let l = client
-        .list_api_group_resources(&format!("{group}/{}", v.version))
-        .await?;
-    Ok(from_resource_list(group, &v.version, &l)
-        .into_iter()
-        .find(|r| r.kind == kind))
+    for v in versions(g) {
+        let l = client
+            .list_api_group_resources(&format!("{group}/{}", v.version))
+            .await?;
+        let mut all = from_resource_list(group, &v.version, &l).into_iter();
+        if let Some(r) = all.find(|r| r.kind == kind) {
+            return Ok(Some(r));
+        }
+    }
+    Ok(None)
 }
 
 /// Resolve `po`, `pods`, `Pod`, `deploy`, `certificates.cert-manager.io` or a
@@ -203,6 +217,45 @@ mod tests {
         assert!(find_kind(&c, "up.io", "Other").await.unwrap().is_none());
         assert!(find_kind(&c, "none.io", "Thing").await.unwrap().is_none());
         assert!(find_kind(&c, "down.io", "Thing").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_kind_missing_from_the_preferred_version_is_listed_in_its_own_once() {
+        use axum::{routing::get, Json, Router};
+        let v = |v: &str| serde_json::json!({"groupVersion": format!("up.io/{v}"), "version": v});
+        let groups = serde_json::json!({"kind": "APIGroupList", "groups": [
+            {"name": "up.io", "versions": [v("v1beta1"), v("v1")], "preferredVersion": v("v1")}]});
+        let list = |v: &str, names: &[&str]| {
+            let l: Vec<_> = names.iter().map(|n| serde_json::json!({"name": n, "singularName": "", "namespaced": true, "kind": n, "verbs": ["list", "watch"]})).collect();
+            serde_json::json!({"kind": "APIResourceList", "groupVersion": v, "resources": l})
+        };
+        let answers = [
+            (
+                "/api",
+                serde_json::json!({"kind": "APIVersions", "versions": ["v1"], "serverAddressByClientCIDRs": []}),
+            ),
+            ("/api/v1", list("v1", &["pods"])),
+            ("/apis", groups),
+            ("/apis/up.io/v1", list("up.io/v1", &["logs"])),
+            (
+                "/apis/up.io/v1beta1",
+                list("up.io/v1beta1", &["logs", "rules"]),
+            ),
+        ];
+        let app = answers.into_iter().fold(Router::new(), |r, (path, a)| {
+            r.route(path, get(move || async move { Json(a) }))
+        });
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await });
+        let c = kube::Client::try_from(kube::Config::new(url.parse().unwrap())).unwrap();
+        let ids: Vec<String> = super::list(&c)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
+        assert_eq!(ids, ["v1/pods", "up.io/v1/logs", "up.io/v1beta1/rules"]);
     }
 
     fn ri(group: &str, version: &str, kind: &str, plural: &str, short: &[&str]) -> ResourceInfo {

@@ -20,8 +20,16 @@ Triage reads the state of the cluster and applies fixed rules. No model, no gues
 | **Certificate expiring** | In under 14 days; under 3 days | Warning; Critical |
 | **Argo CD health** | Degraded; missing resources | Critical; Warning |
 | **Argo CD sync** | Out of sync; last sync failed | Warning; Critical |
+| **Backup off** | A CronJob that looks like a backup, or a backup tool's schedule, is paused | Warning |
+| **Backup failed** | The last backup of a tool failed; its storage can't be reached | Warning; Critical |
+| **Run missed** | A schedule is more than 10 minutes late | Warning |
+| **Disk or volume almost full** | 85 % used; 95 % | Warning; Critical |
+| **Volume in trouble** | Longhorn calls it degraded; the claim lost its volume, or Longhorn calls it faulted | Warning; Critical |
+| **Route to nowhere** | It sends to a Service that no pod matches; to one that doesn't exist | Warning; Critical |
+| **Tool stopped** | A known tool is at 0 replicas: Trivy Operator, Kyverno, cert-manager, Velero… | Warning |
+| **Alert** | Active in Alertmanager, or in Prometheus or VictoriaMetrics when it doesn't answer | The alert's own |
 
-The certificate and Argo CD rules need cert-manager and Argo CD in the cluster.
+Nothing to set up: a rule about a tool works when the cluster has it. Backups are read from Velero, K8up, CloudNativePG and VolumeSnapshots. An application you stopped isn't a problem; a backup that is off is, because nobody notices it.
 
 ## How to read it
 
@@ -46,4 +54,6 @@ The certificate and Argo CD rules need cert-manager and Argo CD in the cluster.
 
 ## Not detected yet
 
-A volume nearly full, a Service without endpoints, a NetworkPolicy that blocks, an application that answers slowly or with errors.
+A NetworkPolicy that blocks, an application that answers slowly or with errors, a Service without a ready pod that no route leads to.
+
+A CronJob without `timeZone` runs on the clock of Kubernetes' controller, which the cluster doesn't tell. Kommand deduces it from the last run; before the first one, it can wait for up to one more turn of the schedule before it says a run is missed.

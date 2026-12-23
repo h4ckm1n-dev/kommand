@@ -235,7 +235,7 @@ test("words: cause split, duration when the start isn't known, pods add up, what
   const pods = logic.podShares(answer(1, [POD_INC, NODE_INC], { counts: { critical: 2, warning: 0, ok: 6, pods: { critical: 2, warning: 0, ok: 7 } } }));
   assert.deepEqual([pods.parts.map((p) => p.n), pods.total], [[2, 0, 7], 9]);
   assert.deepEqual(logic.checkedOf([{ kind: "Pod", state: "ok" }, { kind: "Certificate", state: "error" }, { kind: "Application", state: "absent" }]),
-    { read: ["pods"], absent: ["Argo CD applications"], failed: ["certificates"] });
+    { read: ["pods"], absent: ["Argo CD applications"], failed: ["certificates"], loading: [] });
   assert.equal(logic.chainOf(POD_INC)[3].name, "acme/infra");
   assert.deepEqual(logic.chainOf(POD_INC).map((l) => l.blame), [false, false, true, false]);
 });
@@ -380,20 +380,23 @@ function shown(first) {
 const OK = [{ kind: "Pod", state: "ok" }, { kind: "Certificate", state: "ok" }];
 const unready = (name, o) => inc("not_ready", name, { severity: "warning", ...o });
 
-test("draws: all well only when all was read; the pods' ring says when they weren't", () => {
+test("draws: all well, in green and with the orbit turning, only when all was read", () => {
   const counts = { critical: 0, warning: 0, ok: 7, pods: { critical: 0, warning: 0, ok: 7 } };
-  const { see, set } = shown(answer(1, [], { sources: OK, counts })), green = (id) => ui.colorsOf(ui.find(see(), id)).includes(GREEN);
-  assert.ok(green("tri-calm-pods"));
+  const { see, set } = shown(answer(1, [], { sources: OK, counts })), green = (id) => { const e = ui.find(see(), id); return [...ui.colorsOf(e), ...ui.inksOf(e)].some((c) => String(c).startsWith(GREEN)); };
+  assert.ok(green("tri-calm-title"));
   assert.match(ui.textOf(see()), /All clear 7 pods with no incident/);
   assert.doesNotMatch(ui.textOf(see()), /incomplete/);
   set(answer(1, [], { sources: [OK[0], { kind: "Certificate", state: "error", message: "refused" }] }));
   assert.match(ui.textOf(see()), /incomplete.*Not read: certificates/);
+  set(answer(1, [], { counts, sources: [...OK, { kind: "Tools", state: "loading" }] }));
+  assert.match(ui.textOf(see()), /Nothing found so far.*Still reading: backup/);
+  assert.ok(!green("tri-calm-title") && !green("tri-calm-logo"), "not all is read yet");
   set(answer(1, [], { complete: false, sources: OK }));
   assert.match(ui.textOf(see()), /reading the cluster…/);
   assert.doesNotMatch(ui.textOf(see()), /All clear/);
   set(answer(1, [], { sources: [{ kind: "Pod", state: "error", message: "cut" }] }));
-  assert.match(ui.textOf(see()), /– State of the pods unknown pods not read/);
-  assert.ok(!green("tri-calm-pods"), "no healthy ring from an old reading");
+  assert.match(ui.textOf(see()), /State of the pods unknown pods not read/);
+  assert.ok(!green("tri-calm-title") && !green("tri-calm-logo"), "nothing healthy from an old reading");
   assert.doesNotMatch(ui.textOf(see()), /All clear/);
   for (const o of [{ complete: false, sources: OK }, { sources: [{ kind: "Pod", state: "error" }] }]) {
     set(answer(1, [POD_INC], o));

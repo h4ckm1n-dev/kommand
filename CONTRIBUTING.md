@@ -16,6 +16,14 @@ cargo test              # the daemon
 node --test 'mods/kommand/test/*.test.js'   # the interface, needs Node 22
 ```
 
+Install once, then rebuild only what you change:
+
+| You change | Do |
+|---|---|
+| `mods/kommand/` | No build. The app reloads a mod when its files change: `rsync -a --delete mods/kommand/ ~/.config/kommand/mods/kommand/` |
+| `kommandd/` | Build and restart the daemon alone |
+| `app/patches/` | `scripts/install.sh`, the only case that rebuilds the app |
+
 `kubectl apply -f demo/broken.yaml` on a test cluster gives you five problems to look at.
 
 ## Before a pull request

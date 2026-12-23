@@ -129,7 +129,7 @@ export const originOf = (a) => ORIGIN[a.origin] ?? "";
 /** "3/3", or "" when nothing runs. */
 export const readyOf = (a) => (a.workloads ? `${a.ready}/${a.workloads}` : "");
 
-/** Healthy and running nothing we know of: listed apart, not counted. */
+/** Without a problem and running nothing: no workload, or all set to 0. Left out of the list until asked for, and not counted. */
 export const isIdle = (a) => !a.workloads && a.level === "ok";
 
 /** Sources that don't change how an app is doing; any other one unread and nothing can be called healthy. */
@@ -141,6 +141,9 @@ export function filterApps(apps, text) {
   const words = String(text ?? "").toLowerCase().split(/\s+/).filter(Boolean);
   return words.length ? apps.filter((a) => { const all = [a.name, ...(a.namespaces ?? []), ...(a.hosts ?? []), a.reason].join(" ").toLowerCase(); return words.every((w) => all.includes(w)); }) : apps;
 }
+
+/** Those listed: what runs or has a problem; the others when asked for, searched for, or selected. */
+export const shownApps = (apps, { idle = false, query = "", id = "" } = {}) => filterApps(apps, query).filter((a) => idle || query.trim() || !isIdle(a) || a.id === id);
 
 /** What tells apart the apps of one name: id → its namespaces (and origin when they are the same too). */
 export function twinsOf(apps) {
@@ -158,7 +161,7 @@ export const placesOf = (a) => few(a.namespaces ?? [], 2);
 export function rowsOf(apps, unread = false) {
   const hurt = [], fine = [], idle = [];
   for (const a of apps ?? []) (a.level !== "ok" ? hurt : isIdle(a) ? idle : fine).push(a);
-  return [["Look at first", hurt], [unread ? "Not checked" : "Running", fine], ["Without a workload", idle]]
+  return [["Look at first", hurt], [unread ? "Not checked" : "Running", fine], ["Nothing running", idle]]
     .flatMap(([head, l]) => (l.length ? [{ head, n: l.length }, ...l.map((app) => ({ app }))] : []));
 }
 

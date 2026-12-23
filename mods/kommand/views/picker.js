@@ -18,6 +18,8 @@ import { props, closeOverlay, openOverlay, checking, run, shared, setShared, key
 import { call, get, ctx, ns, setCtx, setNs, isProd, isReadOnly, clusterOf, healthNow } from "../api.js";
 import { MAUVE, PEACH, RED, YELLOW, SIZE, fit, pickerSpec, theme, icon, keyCap, heading } from "./look.js";
 import * as nav from "./nav.js";
+import { readTools, openTool } from "./tool.js";
+import { toolsOf } from "../logic/tool.js";
 import { applyTheme } from "./themes.js";
 import { openSettings } from "./settings.js";
 import { settingEntries } from "../logic/settings.js";
@@ -33,7 +35,7 @@ import { exactName } from "../logic/ops.js";
 import { verbEntry, verbEntries, helpSections, examples } from "../logic/language.js";
 import * as sentence from "./sentence.js";
 import { pane } from "./preview.js";
-import { FIXED, SCOPES, SCOPE_NAMES, withKeys, themeEntries, actionEntries, otherKeys, objectEntry, iconOfRes, scopeOf, sectionsOf, firstOf, remember, recentOf, aliasEntries } from "../logic/commands.js";
+import { FIXED, SCOPES, SCOPE_NAMES, withKeys, themeEntries, actionEntries, otherKeys, objectEntry, iconOfRes, scopeOf, sectionsOf, firstOf, remember, recentOf, aliasEntries, toolEntries } from "../logic/commands.js";
 import { WORKLOADS } from "../logic/table.js";
 import { added, openAlias } from "./custom.js";
 
@@ -141,6 +143,7 @@ function startAll(self, cx) {
   self.fixed = [...withKeys(FIXED, hostKeys() ?? []), ...aliasEntries(added().aliases), ...settingEntries(ctx()), ...themeEntries(themes(), st.dark ? st.theme_dark ?? "graphite" : st.theme_light ?? "paper")];
   // Kubernetes' own kinds are known without asking; the cluster's list takes their place
   self.lists = { res: entriesOf("res", GROUPS.flatMap((g) => g.kinds).filter((k) => k.id !== WORKLOADS.id).map((k) => ({ label: k.kind, hint: "", value: k, words: `${k.kind} ${k.id}`.toLowerCase(), exact: [k.kind.toLowerCase(), k.id.split("/").pop()] }))), ns: [], ctx: [] };
+  if (!checking()) cx.spawn(async (cx) => { const r = await readTools(); if (r.ok) { self.fixed = [...self.fixed, ...toolEntries(toolsOf(r.data))]; understand(self, cx); cx.notify(); } });
   self.verbs = sentence.verbs(); self.commands = verbEntries(self.verbs);
   self.objects = []; self.seq = 0; self.page = null; self.here = null;
   for (const c of candidates()) send(c, { ask: (h, from) => { self.here = h; self.page = from; } });
@@ -297,6 +300,7 @@ export function choose(self, item, cx) {
     case "alias": send(bar(), { run: (cx) => cx.spawn(() => openAlias(go.alias)) }); break;
     case "view": nav.show(go.view); break;
     case "tab": setShared("kommand.security", { tab: go.tab, ctx: ctx(), at: Date.now() }); nav.show("security"); break;
+    case "tool": openTool(go.id); break;
     case "res": nav.openRes(go.ref); break;
     case "object": openIn(self, cx, go.ref); break;
     case "settings": send(bar(), { run: () => openSettings(go.on) }); break; // from the top bar: what it reads would stop with this window

@@ -16,14 +16,18 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::actions::selector_of;
-use crate::triage::rules::{builtin_res, crd_res, r, str_at, sync_failed, Incident, Ref, Severity};
+use crate::triage::rules::{
+    builtin_res, crd_res, r, str_at, sync_failed, time_at, Incident, Ref, Severity,
+};
 
 /// What the grouping reads of any object.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Meta {
     pub ns: String,
     pub name: String,
-    labels: BTreeMap<String, String>,
+    pub(crate) labels: BTreeMap<String, String>,
+    /// Unix seconds.
+    pub(crate) created: Option<i64>,
     /// The Helm release's (namespace, name): it may put objects in other namespaces.
     release: Option<(String, String)>,
     /// The controller owner's (kind, name).
@@ -32,18 +36,20 @@ pub struct Meta {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Workload {
-    kind: &'static str,
-    meta: Meta,
+    pub(crate) kind: &'static str,
+    pub(crate) meta: Meta,
     /// `None` for a CronJob: it runs on a schedule.
-    replicas: Option<(i64, i64)>,
+    pub(crate) replicas: Option<(i64, i64)>,
     /// Of its pods, `k=v,…`; `None` for a CronJob.
     selector: Option<String>,
     /// How a restart goes: `Recreate`, `OnDelete`, `RollingUpdate` (or unset).
     strategy: Option<String>,
-    schedule: Option<String>,
-    suspended: bool,
-    images: Vec<String>,
-    pod_labels: BTreeMap<String, String>,
+    pub(crate) schedule: Option<String>,
+    pub(crate) suspended: bool,
+    /// What a CronJob did so far.
+    pub(crate) runs: Runs,
+    pub(crate) images: Vec<String>,
+    pub(crate) pod_labels: BTreeMap<String, String>,
     configmaps: BTreeSet<String>,
     secrets: BTreeSet<String>,
     claims: BTreeSet<String>,
@@ -51,30 +57,64 @@ pub struct Workload {
     claim_templates: Vec<String>,
 }
 
+/// Times are Unix seconds.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Runs {
+    pub(crate) zone: Option<String>,
+    pub(crate) last: Option<i64>,
+    pub(crate) last_good: Option<i64>,
+    /// The Jobs still going.
+    pub(crate) active: Vec<String>,
+    /// A run waits for the one before it to end.
+    pub(crate) forbid: bool,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Service {
-    meta: Meta,
-    selector: BTreeMap<String, String>,
-    ports: Vec<i64>,
+    pub(crate) meta: Meta,
+    pub(crate) selector: BTreeMap<String, String>,
+    pub(crate) ports: Vec<i64>,
+}
+
+impl Service {
+    fn takes(&self, labels: &BTreeMap<String, String>) -> bool {
+        !self.selector.is_empty() && self.selector.iter().all(|(k, v)| labels.get(k) == Some(v))
+    }
+
+    pub(crate) fn selects(&self, x: &Workload) -> bool {
+        x.meta.ns == self.meta.ns && self.takes(&x.pod_labels)
+    }
+
+    /// It selects pods, and neither a pod nor a workload matches. The pods too: an operator's have
+    /// no workload here, a StatefulSet's have labels of their own.
+    pub(crate) fn dangling(&self, workloads: &[&Workload], pods: &[&Pod]) -> bool {
+        !self.selector.is_empty()
+            && !pods.is_empty() // none at all: they could not be read
+            && !workloads.iter().any(|x| self.selects(x))
+            && !pods.iter().any(|p| {
+                p.metadata.namespace.as_deref() == Some(&self.meta.ns)
+                    && p.metadata.labels.as_ref().is_some_and(|l| self.takes(l))
+            })
+    }
 }
 
 /// An Ingress, a Traefik IngressRoute or a Gateway API HTTPRoute.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Route {
-    kind: String,
-    res: Option<String>,
-    meta: Meta,
-    hosts: BTreeSet<String>,
+    pub(crate) kind: String,
+    pub(crate) res: Option<String>,
+    pub(crate) meta: Meta,
+    pub(crate) hosts: BTreeSet<String>,
     /// (namespace, service)
-    services: BTreeSet<(String, String)>,
+    pub(crate) services: BTreeSet<(String, String)>,
     tls: bool,
     tls_secrets: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Claim {
-    meta: Meta,
-    phase: String,
+    pub(crate) meta: Meta,
+    pub(crate) phase: String,
     capacity: Option<String>,
     class: Option<String>,
 }
@@ -103,6 +143,7 @@ fn meta(o: &Value) -> Meta {
         ns: str_at(o, "/metadata/namespace").unwrap_or("").into(),
         name: str_at(o, "/metadata/name").unwrap_or("?").into(),
         labels,
+        created: time_at(o, "/metadata/creationTimestamp"),
         release: str_at(o, "/metadata/annotations/meta.helm.sh~1release-name").map(|name| {
             let ns = str_at(o, "/metadata/annotations/meta.helm.sh~1release-namespace")
                 .or(str_at(o, "/metadata/namespace"));
@@ -111,6 +152,16 @@ fn meta(o: &Value) -> Meta {
         owner: list(o, "/metadata/ownerReferences")
             .find(|r| r["controller"] == true)
             .and_then(|r| Some((str_at(r, "/kind")?.into(), str_at(r, "/name")?.into()))),
+    }
+}
+
+impl Workload {
+    /// Asked to run nothing, and running nothing.
+    pub fn off(&self) -> bool {
+        match self.replicas {
+            Some((ready, want)) => want == 0 && ready == 0,
+            None => self.suspended && self.runs.active.is_empty(),
+        }
     }
 }
 
@@ -143,6 +194,15 @@ pub fn workload(kind: &'static str, o: &Value) -> Workload {
             .map(Into::into),
         schedule: str_at(o, "/spec/schedule").map(Into::into),
         suspended: o.pointer("/spec/suspend") == Some(&Value::Bool(true)),
+        runs: Runs {
+            zone: str_at(o, "/spec/timeZone").map(Into::into),
+            last: time_at(o, "/status/lastScheduleTime"),
+            last_good: time_at(o, "/status/lastSuccessfulTime"),
+            active: list(o, "/status/active")
+                .filter_map(|j| str_at(j, "/name").map(Into::into))
+                .collect(),
+            forbid: str_at(o, "/spec/concurrencyPolicy") == Some("Forbid"),
+        },
         images: Vec::new(),
         pod_labels: str_map(t.pointer("/metadata/labels")),
         configmaps: BTreeSet::new(),
@@ -356,6 +416,7 @@ pub struct App {
     /// Why it is not ok, in plain words.
     pub reason: Option<String>,
     pub namespaces: BTreeSet<String>,
+    /// Those that run or should: one set to 0, or suspended, doesn't count.
     pub workloads: usize,
     /// Workloads with every wanted replica ready.
     pub ready: usize,
@@ -587,11 +648,7 @@ fn app(w: &World, managed: &Managed, id: String, mut g: Group) -> App {
     let mut services = Vec::new();
     let mut served: BTreeSet<(String, String)> = BTreeSet::new();
     for s in &w.services {
-        let matches = |labels: &BTreeMap<String, String>| {
-            !s.selector.is_empty() && s.selector.iter().all(|(k, v)| labels.get(k) == Some(v))
-        };
-        let selects = |x: &Workload| x.meta.ns == s.meta.ns && matches(&x.pod_labels);
-        let hit = users(&selects);
+        let hit = users(&|x| s.selects(x));
         let declared = g.argo.is_some_and(|a| {
             managed
                 .get(&("Service", s.meta.ns.as_str(), s.meta.name.as_str()))
@@ -604,15 +661,7 @@ fn app(w: &World, managed: &Managed, id: String, mut g: Group) -> App {
         services.push(ServiceOut {
             obj: builtin("Service", &s.meta),
             ports: s.ports.clone(),
-            // the pods too: an operator's have no workload here, a StatefulSet's have labels of their own
-            // (no pod at all: they could not be read)
-            dangling: !s.selector.is_empty()
-                && !w.pods.is_empty()
-                && !w.workloads.iter().any(|x| selects(x))
-                && !w.pods.iter().any(|p| {
-                    p.metadata.namespace.as_deref() == Some(&s.meta.ns)
-                        && p.metadata.labels.as_ref().is_some_and(matches)
-                }),
+            dangling: s.dangling(&w.workloads, &w.pods),
             workloads: hit,
         });
     }
@@ -785,14 +834,15 @@ fn app(w: &World, managed: &Managed, id: String, mut g: Group) -> App {
         );
         namespaces.extend(str_at(a, "/spec/destination/namespace").map(Into::into));
     }
+    let up = wls.iter().filter(|x| !x.off()).count();
     App {
         id,
         origin: g.origin,
         level,
         reason,
         namespaces,
-        workloads: wls.len(),
-        ready: wls.len() - short.len(),
+        workloads: up,
+        ready: up - short.len().min(up),
         hosts: routes
             .iter()
             .flat_map(|x| x.hosts.iter().cloned())

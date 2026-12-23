@@ -26,7 +26,7 @@ export function triageAction(key, inc, readOnly = false, ctx = null) {
   const a = actionFor(key, { hasPod: Boolean(inc?.target), hasRow: Boolean(inc), readOnly, ctx });
   if (!a || a.disabled) return a;
   if (a.cmd === "delete") return { disabled: "Delete: open the object in Resources (↵)" };
-  if (["yaml", "describe"].includes(a.cmd) && !inc.subject?.res) return { disabled: `${inc.subject?.kind ?? "Object"}: no known API` };
+  if (key !== "l" && key !== "p" && key !== "s" && inc?.subject && !inc.subject.res) return { disabled: `${inc.subject?.kind ?? "Object"}: no known API` };
   return key === "enter" ? { cmd: "open", label: "open" } : a;
 }
 
@@ -109,7 +109,8 @@ export function causeKey(inc) {
 export const sameCause = (p) => p.lead.rule === "config" || (p.lead.rule === "image_pull" && /does not exist|invalid image name/.test(p.lead.cause));
 
 /** A node takes everything on it down; then what stops pods, then what only announces trouble. */
-const WEIGHT = { node_not_ready: 0, crash_loop: 1, config: 1, image_pull: 1, oom_killed: 1, unschedulable: 1, not_ready: 1, node_pressure: 2, cert_not_ready: 2, argo_health: 3, argo_sync: 4, cert_expiry: 4, job_failed: 5 };
+const WEIGHT = { node_not_ready: 0, crash_loop: 1, config: 1, image_pull: 1, oom_killed: 1, unschedulable: 1, not_ready: 1, node_pressure: 2, cert_not_ready: 2, argo_health: 3, argo_sync: 4, cert_expiry: 4, job_failed: 5,
+  volume_lost: 1, route_dead: 2, disk_full: 2, volume_full: 2, volume_degraded: 2, backup_failed: 3, alert: 3, tool_stopped: 4, backup_off: 4, cron_missed: 4 };
 const appKey = (r) => `${r.namespace ?? ""}/${r.name}`;
 
 /** The objects Argo CD blames for its app's health, as "Kind name"; null when it doesn't name them all. */
@@ -192,7 +193,7 @@ export function titleOf(p) {
     cert_not_ready: `${n} certificates not valid`, argo_sync: `${n} syncs failing` }[p.lead.rule] || p.lead.title;
 }
 
-const KIND = { Node: "node", Job: "job", Certificate: "certificate", Application: "Argo CD application" };
+const KIND = { Node: "node", Job: "job", Certificate: "certificate", Application: "Argo CD application", CronJob: "scheduled job", PersistentVolumeClaim: "volume claim", Backup: "backup", Schedule: "backup schedule", ScheduledBackup: "backup schedule", BackupStorageLocation: "backup storage", Ingress: "route", IngressRoute: "route", HTTPRoute: "route", Alert: "alert" };
 /** Where a problem is felt: its namespaces; for an Argo CD app, those it deploys to rather than Argo's own. */
 export const placesOf = (p) => [...new Set(p.members.flatMap((i) => {
   const x = i.subject ?? {}, to = x.kind === "Application" ? (i.namespaces ?? []).filter((n) => n !== x.namespace) : [];
@@ -242,6 +243,9 @@ export function nextStep(inc, readOnly = false, ctx = null) {
     node_not_ready: ["d", "Read the node's status"], node_pressure: ["d", "Read the node's status"], job_failed: ["d", "Read the job's events"],
     cert_not_ready: ["d", "Read the certificate's events"], cert_expiry: ["d", "Read the certificate's events"],
     argo_health: ["d", "Read the status Argo CD sees"], argo_sync: ["d", inc.severity === "critical" ? "Read the sync error" : "Read the difference from git"],
+    backup_off: ["y", "See its schedule in the YAML"], cron_missed: ["d", "Read its events"], backup_failed: ["d", "Read why in its status"], tool_stopped: ["enter", "Open it to scale it up"],
+    volume_full: ["d", "See what uses this claim"], disk_full: ["d", "Read the node's status"], volume_lost: ["d", "Read the claim's events"], volume_degraded: ["d", "Read the volume's status"],
+    route_dead: ["y", "See where the YAML sends it"], alert: ["d", "Read the status of what it names"],
   }[inc.rule];
   for (const [key, label] of [says, ["enter", "Open in Resources"], ["l", "Read the logs"]].filter(Boolean)) {
     const a = triageAction(key, inc, readOnly, ctx);
@@ -276,11 +280,13 @@ export function podShares(data) {
   return { parts: [{ n: p.critical, tone: "bad", label: "down" }, { n: p.warning, tone: "warn", label: "to watch" }, { n: p.ok, tone: "ok", label: "without incident" }], ok: p.ok, total: p.critical + p.warning + p.ok };
 }
 
-const READ = { Pod: "pods", Node: "nodes", Job: "jobs", Certificate: "certificates", Application: "Argo CD applications" };
-/** What was looked at before saying all is well: {read, absent, failed}, in words. */
+const READ = { Pod: "pods", Node: "nodes", Job: "jobs", Certificate: "certificates", Application: "Argo CD applications",
+  Deployment: "deployments", StatefulSet: "stateful sets", DaemonSet: "daemon sets", Tools: "backup and storage tools, disks, alerts",
+  CronJob: "scheduled jobs", Service: "services", PersistentVolumeClaim: "volume claims", Ingress: "ingresses", IngressRoute: "Traefik routes", HTTPRoute: "HTTP routes", Disks: "disks", Alerts: "alerts" };
+/** What was looked at before saying all is well: {read, absent, failed, loading}, in words. */
 export function checkedOf(sources) {
   const of = (state) => (Array.isArray(sources) ? sources : []).filter((x) => x.state === state).map((x) => READ[x.kind] ?? x.kind);
-  return { read: of("ok"), absent: of("absent"), failed: of("error") };
+  return { read: of("ok"), absent: of("absent"), failed: of("error"), loading: of("loading") };
 }
 
 // ---- what changed before it began ----------------------------------------------------------------

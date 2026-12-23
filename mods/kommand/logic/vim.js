@@ -7,7 +7,7 @@ const MOVES = { j: "down", k: "up", "shift-g": "end", "ctrl-f": "pagedown", "ctr
 /** Only where nothing can be deleted: in a table ctrl-d is "delete". */
 const HALF = { "ctrl-d": "halfdown", "ctrl-u": "halfup" };
 /** The pages, after `g`: [key, what views/frame.js opens, its name]. */
-const PAGES = [["i", "triage", "Triage (incidents)"], ["a", "apps", "Applications"], ["c", "history", "Timeline (changes)"], ["m", "helm", "Helm"], ["s", "security", "Security"], ["r", "resources", "Resources"],
+const PAGES = [["i", "triage", "Triage (incidents)"], ["a", "apps", "Applications"], ["c", "history", "Timeline (changes)"], ["m", "helm", "Helm"], ["s", "security", "Security"], ["e", "tool", "Tools of this cluster"], ["r", "resources", "Resources"],
   ["l", "logs", "Logs"], ["x", "terminal", "Terminal"], ["p", "forwards", "Port forwards"], ["n", "namespaces", "Namespace…"], ["b", "back", "the page before"], ["shift-b", "ahead", "the page after"], ["t", "next", "next page"], ["shift-t", "prev", "previous page"]];
 const WIN = { h: "win:left", j: "win:down", k: "win:up", l: "win:right", left: "win:left", down: "win:down", up: "win:up", right: "win:right", w: "win:next",
   o: "size:space", "<": "size:alt-left", ">": "size:alt-right", "+": "size:alt-down", "-": "size:alt-up", "=": "size:alt-backspace", c: "q", q: "q" };

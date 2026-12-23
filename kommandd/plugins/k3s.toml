@@ -1,0 +1,71 @@
+name = "k3s"
+about = "What k3s itself installs and saves: its charts, its files, its database snapshots"
+every = 60
+
+[detect]
+kinds = ["addons.k3s.cattle.io"]
+
+[sources.charts]
+kinds = ["helmcharts.helm.cattle.io"]
+[sources.addons]
+kinds = ["addons.k3s.cattle.io"]
+[sources.snapshots]
+kinds = ["etcdsnapshotfiles.k3s.cattle.io"]
+
+[[cards]]
+title = "Charts"
+from = "charts"
+opens = "Charts"
+parts = [
+  { label = "failed", tone = "bad", when = { path = ".status.conditions[?(@.type=='Failed')].status", is = ["True"] } },
+  { label = "without a failure", tone = "ok", when = { path = ".status.conditions[?(@.type=='Failed')].status", not = ["True"] } },
+]
+[[cards]]
+title = "Snapshots of etcd"
+from = "snapshots"
+opens = "Snapshots"
+fresh = ".status.creationTime"
+stale_days = 2
+parts = [
+  { label = "usable", tone = "ok", when = { path = ".status.readyToUse", is = ["true"] } },
+  { label = "not usable", tone = "bad", when = { path = ".status.readyToUse", not = ["true"] } },
+]
+
+[[tables]]
+title = "Charts"
+from = "charts"
+sort = ["NAME"]
+empty = "No chart installed by k3s."
+columns = [
+  { name = "NAME", path = ".metadata.name" },
+  { name = "IN", path = ".spec.targetNamespace | .metadata.namespace" },
+  { name = "FAILED", path = ".status.conditions[?(@.type=='Failed')].status", tones = { True = "bad", "*" = "ok" }, no = "no" },
+  { name = "CHART", path = ".spec.chart" },
+  { name = "VERSION", path = ".spec.version" },
+]
+[[tables.sections]]
+title = "State"
+each = ".status.conditions[*]"
+columns = [{ name = "TYPE", path = ".type" }, { name = "IS", path = ".status" }, { name = "MESSAGE", path = ".message" }]
+
+[[tables]]
+title = "Files"
+from = "addons"
+sort = ["NAME"]
+columns = [{ name = "NAME", path = ".metadata.name" }, { name = "FILE ON THE SERVER", path = ".spec.source" }]
+
+[[tables]]
+title = "Snapshots"
+from = "snapshots"
+sort = ["-MADE"]
+empty = "No snapshot recorded. A k3s server on SQLite makes none: its database is then saved some other way, or not at all."
+columns = [
+  { name = "NAME", path = ".spec.snapshotName | .metadata.name" },
+  { name = "NODE", path = ".spec.nodeName" },
+  { name = "USABLE", path = ".status.readyToUse", tones = { true = "ok", "*" = "bad" }, no = "no" },
+  { name = "SIZE", path = ".status.size", as = "bytes" },
+  { name = "MADE", path = ".status.creationTime", as = "age" },
+]
+[[tables.sections]]
+title = "Snapshot"
+columns = [{ name = "Kept at", path = ".spec.location" }, { name = "Why it failed", path = ".status.error.message", tone = "bad" }]

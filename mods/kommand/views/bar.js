@@ -70,6 +70,7 @@ export function command(_self, c, cx) {
   const kind = { resources: "res", contexts: "ctx", namespaces: "ns", terminals: "term" }[c];
   if (kind) openPicker(kind); // not a second one over an open picker
   else if (["triage", "apps", "history", "helm", "security", "logs"].includes(c)) nav.show(c);
+  else if (c === "tools") nav.show("tool");
   else if (c === "forwards") openOverlay(forwardsSpec());
   else if (c === "terminal") term.toggle(cx);
   else if (c === "focus") toPage(); // no key is for the bar

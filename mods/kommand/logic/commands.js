@@ -25,7 +25,8 @@ export const FIXED = [
   goTo("helm", "Helm", "releases chart values revisions rollback upgrade"),
   goTo("security", "Security", "hygiene rights rbac policies images"),
   ...SECTIONS.map((tab) => ({ id: `tab:${tab}`, group: "views", label: `Security: ${NAMES[tab]}`, icon: "security", deep: true, go: { do: "tab", tab },
-    words: { hygiene: "review workloads", rights: "rights rbac who can permissions", policies: "kyverno rules", images: "scan trivy vulnerabilities cve" }[tab] })),
+    words: { overview: "dashboard trivy kyverno falco", hygiene: "review workloads", rights: "rights rbac who can permissions", policies: "kyverno rules", images: "scan trivy vulnerabilities cve" }[tab] })),
+  { ...goTo("tool", "Tools of this cluster", "plugins dashboards argo cd trivy kyverno velero cert-manager"), icon: "tools", action: "kommand.tools" },
   { id: "res:kommand/workloads", group: "res", label: "All workloads", icon: "work", words: "workloads deployments statefulsets daemonsets jobs cronjobs", exact: ["workloads", "workload", "wl"], go: { do: "res", ref: { id: "kommand/workloads", kind: "Workload", namespaced: true } } },
   cmd("settings", "conf", "Settings…", "kommand.settings", "preferences options configuration"),
   cmd("settings", "theme", "Themes…", "kommand.themes", "theme gallery colors colours dark light appearance ghostty"),
@@ -50,6 +51,9 @@ export const FIXED = [
   cmd("app", "window", "Quit Kommand", "app.quit", "exit leave"),
 ];
 
+
+/** The tools found on this cluster, each with its page. */
+export const toolEntries = (tools) => tools.map((x) => ({ id: `tool:${x.id}`, group: "views", label: x.name, icon: "tools", hint: "tool", exact: [x.name.toLowerCase(), x.id], words: x.about, go: { do: "tool", id: x.id } }));
 
 /** `[[aliases]]` of kommandd.toml: their name typed in full opens them. */
 export const aliasEntries = (list) => (list ?? []).map((a) => ({ id: `alias:${a.name}`, group: "views", label: a.name, icon: iconOfRes(a.res), exact: [a.name.toLowerCase()], words: "alias yours",

@@ -1,0 +1,105 @@
+name = "Kyverno"
+about = "The rules this cluster enforces, and what breaks them"
+area = "security"
+every = 120
+
+[detect]
+kinds = ["clusterpolicies.kyverno.io", "validatingpolicies.policies.kyverno.io"]
+
+[sources.results]
+kinds = ["policyreports.wgpolicyk8s.io", "clusterpolicyreports.wgpolicyk8s.io", "reports.openreports.io", "clusterreports.openreports.io"]
+each = ".results[*]"
+[sources.policies]
+kinds = [
+  "clusterpolicies.kyverno.io", "policies.kyverno.io",
+  "validatingpolicies.policies.kyverno.io", "namespacedvalidatingpolicies.policies.kyverno.io",
+  "imagevalidatingpolicies.policies.kyverno.io", "namespacedimagevalidatingpolicies.policies.kyverno.io",
+  "mutatingpolicies.policies.kyverno.io", "namespacedmutatingpolicies.policies.kyverno.io",
+  "generatingpolicies.policies.kyverno.io", "namespacedgeneratingpolicies.policies.kyverno.io",
+  "deletingpolicies.policies.kyverno.io", "namespaceddeletingpolicies.policies.kyverno.io",
+]
+[sources.exceptions]
+kinds = ["policyexceptions.kyverno.io", "policyexceptions.policies.kyverno.io"]
+
+[[cards]]
+title = "Checks"
+from = "results"
+opens = "Results"
+parts = [
+  { label = "failed", tone = "bad", when = { path = ".result", is = ["fail"] } },
+  { label = "with an error", tone = "bad", when = { path = ".result", is = ["error"] } },
+  { label = "warned", tone = "warn", when = { path = ".result", is = ["warn"] } },
+  { label = "passed", tone = "ok", when = { path = ".result", is = ["pass"] } },
+]
+[[cards]]
+title = "Policies"
+from = "policies"
+opens = "Policies"
+parts = [
+  { label = "refuse", tone = "ok", when = { path = ".spec.validationActions[*] | .spec.validationFailureAction | .spec.rules[*].validate.failureAction", is = ["Deny", "Enforce", "enforce"] } },
+  { label = "only report", tone = "warn", when = { path = ".spec.validationActions[*] | .spec.validationFailureAction | .spec.rules[*].validate.failureAction", is = ["Audit", "Warn", "audit"] } },
+]
+
+[[tables]]
+title = "Results"
+from = "results"
+group = ".policy"
+sort = ["-FAILED", "-ERRORS", "POLICY"]
+empty = "No result: no policy checked anything here."
+columns = [
+  { name = "POLICY", path = ".policy" },
+  { name = "FAILED", path = ".result", count = ["fail", "warn"], tone = "bad" },
+  { name = "ERRORS", path = ".result", count = ["error"], tone = "bad" },
+  { name = "PASSED", path = ".result", count = ["pass"] },
+]
+[[tables.sections]]
+title = "Refused"
+only = { path = ".result", is = ["fail", "warn", "error"] }
+sort = ["OBJECT"]
+columns = [
+  { name = "RESULT", path = ".result", tones = { fail = "bad", error = "bad", warn = "warn" } },
+  { name = "OBJECT", path = ".resources[0].name | ^.scope.name" },
+  { name = "RULE", path = ".rule" },
+  { name = "WHY", path = ".message" },
+]
+object = { kind = ".resources[0].kind | ^.scope.kind", group = ".resources[0].apiVersion | ^.scope.apiVersion", namespace = ".resources[0].namespace | ^.scope.namespace", name = ".resources[0].name | ^.scope.name" }
+[[tables.sections]]
+title = "Passed"
+only = { path = ".result", is = ["pass"] }
+sort = ["OBJECT"]
+columns = [{ name = "OBJECT", path = ".resources[0].name | ^.scope.name" }, { name = "KIND", path = ".resources[0].kind | ^.scope.kind" }, { name = "IN", path = "^.metadata.namespace" }]
+object = { kind = ".resources[0].kind | ^.scope.kind", group = ".resources[0].apiVersion | ^.scope.apiVersion", namespace = ".resources[0].namespace | ^.scope.namespace", name = ".resources[0].name | ^.scope.name" }
+
+[[tables]]
+title = "Policies"
+from = "policies"
+sort = ["NAME"]
+empty = "Kyverno is there, without a policy."
+columns = [
+  { name = "NAME", path = ".metadata.name" },
+  { name = "KIND", path = ".kind" },
+  { name = "WHEN BROKEN", path = ".spec.validationActions[*] | .spec.validationFailureAction | .spec.rules[*].validate.failureAction", tones = { Deny = "ok", Enforce = "ok", enforce = "ok", Audit = "warn", audit = "warn", Warn = "warn" } },
+  { name = "AGE", path = ".metadata.creationTimestamp", as = "age" },
+]
+[[tables.sections]]
+title = "About"
+columns = [
+  { name = "Title", path = ".metadata.annotations['policies.kyverno.io/title']" },
+  { name = "What for", path = ".metadata.annotations['policies.kyverno.io/description']" },
+  { name = "Severity", path = ".metadata.annotations['policies.kyverno.io/severity']" },
+]
+[[tables.sections]]
+title = "Rules"
+each = ".spec.rules[*]"
+columns = [{ name = "RULE", path = ".name" }, { name = "SAYS", path = ".validate.message" }]
+[[tables.sections]]
+title = "Rules"
+each = ".spec.validations[*]"
+columns = [{ name = "SAYS", path = ".message" }, { name = "MUST HOLD", path = ".expression" }]
+
+[[tables]]
+title = "Exceptions"
+from = "exceptions"
+sort = ["NAME"]
+empty = "No exception to a policy."
+columns = [{ name = "NAME", path = ".metadata.name" }, { name = "IN", path = ".metadata.namespace" }, { name = "OF", path = ".spec.exceptions[*].policyName | .spec.policyRefs[*].name" }]

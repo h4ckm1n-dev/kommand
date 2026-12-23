@@ -17,7 +17,8 @@ import { keyOf } from "../logic/keys.js";
 import { fmtInt, percent, timeScale } from "../logic/charts.js";
 import { byText, whenText } from "../logic/history.js";
 import { ago, ageOf, triageAction, TRIAGE_HINTS, sourceNotes, sourceLines, problemsOf, titleOf, placesOf, impactOf, lasting, seenOnly, causeParts, nextStep, chainOf, podShares, podsRead, checkedOf, blamed, sameCause, effectsOf, beganAt, changesQuery, changesBefore, beforeText, noneBefore, unread, briefQuery } from "../logic/triage.js";
-import { donut, shareBar, sparkline, TONE } from "./charts.js";
+import { emblem, arrive, wantsStill } from "./emblem.js";
+import { shareBar, sparkline, TONE } from "./charts.js";
 import { fmtOf, toneOf } from "../logic/metrics.js";
 import { MAUVE, RED, YELLOW, GREEN, SIZE, keyCap, isShort, isTiny, theme, heading, primary, mono } from "./look.js";
 import { detailSpec } from "./detail.js";
@@ -59,9 +60,10 @@ export function init(self, cx) {
   self.clusters = null; self.clustersAt = -Infinity; self.clustersBusy = false;
   self.selId = null; self.groupId = null; self.at = 0; self.showRaw = false; self.flash = null;
   self.vitals = {}; poll(self.vitals, cx, 30000, () => (ctx() ? call("GET", `/v1/pulse?${new URLSearchParams({ ctx: ctx() })}`) : { ok: true, data: null }), { isVisible: () => nav.onScreen("triage"), key: () => ctx() ?? "" });
-  self.width = 1100; self.changes = new Map(); self.changesBusy = false; self.vscroll = VirtualListScrollHandle.new(); self.mscroll = VirtualListScrollHandle.new(); self.cscroll = ScrollHandle.new(); self.area ??= ScrollHandle.new();
+  self.width = 1100; self.height = 700; self.bloom = false; self.awake = true; self.still = false; self.changes = new Map(); self.changesBusy = false; self.vscroll = VirtualListScrollHandle.new(); self.mscroll = VirtualListScrollHandle.new(); self.cscroll = ScrollHandle.new(); self.area ??= ScrollHandle.new();
   if (checking()) return;
   cx.timer.after(0, () => self.handle?.focus());
+  wantsStill().then((still) => { self.still = still; });
   tick(self, cx);
   cx.timer.every(300, (cx) => tick(self, cx));
 }
@@ -74,6 +76,10 @@ export function tick(self, cx, isShown = () => nav.onScreen("triage")) {
   const k = keyOfView();
   if (k !== self.key) { self.key = k; self.data = null; self.error = null; self.rev = null; self.next = 0; self.showRaw = false; self.selId = null; self.at = 0; }
   if (!isShown()) return;
+  const calmNow = Boolean(self.data) && !self.error && self.data.complete !== false && !problemsIn(self).length;
+  if (calmNow !== self.bloom) { self.bloom = calmNow; cx.notify(); } // drawn hidden once, then it comes in
+  const awake = globalThis.window?.is_window_active?.() !== false;
+  if (awake !== self.awake) { self.awake = awake; if (calmNow) cx.notify(); } // behind another window, nobody looks: the logo rests
   refreshClusters(self, cx);
   readChanges(self, cx);
   if (!ctx() || self.inflight === k || Date.now() < self.next) return;
@@ -307,12 +313,6 @@ export const shortDigests = (text) => String(text ?? "").replace(/(sha256:[0-9a-
 const part = (id, ...kids) => v_flex().id(id).gap(10).children(kids.filter(Boolean));
 const label = (t, text) => div().text_size(SIZE.small).text_color(t.dim).child(text);
 
-/** The pods' ring; grey with a dash when they aren't known, never green from an old or half-made reading. */
-const podRing = (self, id, center, size, width) => {
-  const read = podsRead(self.data), { parts, total } = podShares(self.data);
-  return donut(id, read ? parts : [], { size, width, center: center(read), ...((!read || total === null) && { text: read ? "share of healthy pods unknown" : "pods not read" }) });
-};
-
 /** How the cluster is doing: how many problems, and the pods' shares. */
 function pulse(self, t, list) {
   const c = self.data.counts ?? {}, pods = podShares(self.data), read = podsRead(self.data), n = incidentsOf(self).length;
@@ -514,23 +514,26 @@ function detail(self, t, p, inc) {
 
 /** Nothing wrong: how much runs, what was looked at to say so, and what changed lately. */
 function calm(self, t) {
-  const pods = podShares(self.data), seen = checkedOf(self.data.sources), read = podsRead(self.data), sure = read && !seen.failed.length;
+  const pods = podShares(self.data), seen = checkedOf(self.data.sources), read = podsRead(self.data), sure = read && !seen.failed.length && !seen.loading.length;
   const short = isShort(self), known = read && pods.ok !== null, got = changesOf(self, null), last = got?.list ?? [];
-  const line = (text, color) => div().line_height(1.5).text_color(color).child(text);
-  const page = v_flex().p(short ? 16 : 40).gap(short ? 14 : 32)
-    .child(h_flex().items_center().gap(28)
-      .when(!short, (el) => el.child(podRing(self, "tri-calm-pods", (read) => div().text_size(SIZE.figure).font_semibold().child(read && pods.ok !== null ? fmtInt(pods.ok) : "–"), 124, 11))) // a low page: the figure in words only
-      .child(v_flex().gap(6).flex_1().min_w(0)
-        .child(div().text_size(22).font_semibold().text_color(sure ? GREEN : t.foreground).child(sure ? "All clear" : read ? "Nothing found, incomplete reading" : "State of the pods unknown"))
-        .child(line(known ? `${pods.total === null ? "at least " : ""}${plural(pods.ok, "pod")} with no incident on ${ctx()}, ${ns() ? `namespace ${ns()}` : "all namespaces"}` : `pods not read on ${ctx()}`, t.foreground))
-        .when(Boolean(asked(self)), (el) => el.child(div().id("tri-asked").text_color(YELLOW).child("The requested incident is no longer reported.")))
-        .when(seen.read.length > 0, (el) => el.child(line(`Checked: ${seen.read.join(", ")}`, t.muted)))
-        .when(seen.absent.length > 0, (el) => el.child(line(`Not in this cluster: ${seen.absent.join(", ")}`, t.dim)))
-        .when(!sure, (el) => el.child(line(`Not read: ${seen.failed.join(", ")}`, YELLOW)))))
-    .when(Boolean(got), (el) => el.child(part("tri-latest").gap(4).max_w(820).pt(short ? 12 : 24).border_t_1().border_color(t.border)
-      .child(h_flex().gap(8).items_center().child(heading(t, "Latest changes")).when(last.length > 0, (el) => el.child(keyCap(t, "h")).child(label(t, "in Timeline"))))
+  const size = short ? 84 : Math.round(Math.max(132, Math.min(224, self.height * 0.27, self.width * 0.4)));
+  let n = 0;
+  const line = (id, text, color, big = SIZE.body) => arrive(div().max_w(620).text_center().line_height(1.5).text_size(big).text_color(color).child(text), `tri-calm-${id}`, self.bloom, n++, self.still);
+  const words = v_flex().items_center().gap(4)
+    .child(line("title", sure ? "All clear" : read ? (seen.failed.length ? "Nothing found, incomplete reading" : "Nothing found so far") : "State of the pods unknown", sure ? GREEN : t.foreground, short ? SIZE.head : SIZE.figure).font_semibold())
+    .child(line("pods", known ? `${pods.total === null ? "at least " : ""}${plural(pods.ok, "pod")} with no incident on ${ctx()}, ${ns() ? `namespace ${ns()}` : "all namespaces"}` : `pods not read on ${ctx()}`, t.foreground, SIZE.title))
+    .when(Boolean(asked(self)), (el) => el.child(line("asked", "The requested incident is no longer reported.", YELLOW)))
+    .when(seen.loading.length > 0, (el) => el.child(line("loading", `Still reading: ${seen.loading.join(", ")}`, t.muted)))
+    .when(seen.failed.length > 0, (el) => el.child(line("failed", `Not read: ${seen.failed.join(", ")}`, YELLOW)))
+    .when(seen.read.length > 0, (el) => el.child(line("read", `Checked: ${seen.read.join(", ")}`, t.muted)))
+    .when(seen.absent.length > 0, (el) => el.child(line("absent", `Not in this cluster: ${seen.absent.join(", ")}`, t.dim)));
+  const page = v_flex().w_full().min_h(self.height - 2).items_center().justify_center().px(24).py(short ? 14 : 32).gap(short ? 10 : 24)
+    .child(emblem("tri-calm-logo", { size, color: sure ? GREEN : seen.failed.length || !read ? YELLOW : t.dim, on: self.bloom, sure, turning: sure && self.awake, still: self.still, text: sure ? "Kommand is watching this cluster" : "Not everything has been read" }))
+    .child(words)
+    .when(Boolean(got), (el) => el.child(arrive(part("tri-latest").w(Math.min(600, self.width - 48)).gap(4).pt(short ? 8 : 20)
+      .child(h_flex().gap(8).items_center().child(heading(t, "Latest changes")).when(last.length > 0, (x) => x.child(keyCap(t, "h")).child(label(t, "in Timeline"))))
       .children(last.map((c, i) => changeRow(t, { ...c, own: true }, i, `${ago(c.e.at)} ago`)))
-      .children([doubt(t, got, null)].filter(Boolean))));
+      .children([doubt(t, got, null)].filter(Boolean)), "tri-calm-latest", self.bloom, n++, self.still)));
   return area(self, "tri-calm", page);
 }
 

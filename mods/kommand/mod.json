@@ -29,6 +29,11 @@
       "words": "hygiene rights rbac who-can policies kyverno images scan trivy vulnerabilities"
     },
     {
+      "title": "Tools of this cluster",
+      "command": "kommand.tools",
+      "words": "plugins dashboards argo cd trivy kyverno velero cert-manager"
+    },
+    {
       "title": "Kommander…",
       "command": "kommand.resources",
       "words": "command center go run anything search kubernetes resource kind pods actions settings shortcuts ⌘K"

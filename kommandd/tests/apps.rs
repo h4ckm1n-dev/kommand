@@ -417,3 +417,37 @@ spec: {rules: [{host: a.la, http: {paths: [{backend: {service: {name: wbe}}}]}}]
         "services not read: nothing to say"
     );
 }
+
+#[test]
+fn what_is_set_to_zero_or_suspended_is_not_counted_as_running() {
+    let off = |mut o: Value| {
+        o["spec"]["replicas"] = 0.into();
+        o
+    };
+    let cron = |suspend: bool| {
+        y(&format!("metadata: {{name: dump, namespace: shop}}\nspec: {{schedule: '0 1 * * *', suspend: {suspend}}}"))
+    };
+    let count = |w: &[(&'static str, Value)]| {
+        let workloads: Vec<_> = w.iter().map(|(k, o)| apps::workload(k, o)).collect();
+        let l = build(&World {
+            workloads: workloads.iter().collect(),
+            ..Default::default()
+        });
+        (l[0].workloads, l[0].ready, l[0].level)
+    };
+    let (web, api) = (deploy("shop", "web", "", 0), deploy("shop", "api", "", 2));
+    assert_eq!(
+        count(&[("Deployment", off(web.clone())), ("CronJob", cron(true))]),
+        (0, 0, Level::Ok)
+    );
+    assert_eq!(
+        count(&[("Deployment", off(web.clone())), ("Deployment", api)]),
+        (1, 1, Level::Ok)
+    );
+    assert_eq!(
+        count(&[("Deployment", off(web.clone())), ("CronJob", cron(false))]).0,
+        1
+    );
+    // down is not stopped
+    assert_eq!(count(&[("Deployment", web)]), (1, 0, Level::Warning));
+}

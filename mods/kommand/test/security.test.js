@@ -409,7 +409,7 @@ test("security view: i on a ServiceAccount asks its rights; ctrl-t lists images 
   security.onKey(self, key("enter"), cx); await cx.settle();
   assert.deepEqual(calls.find((c) => c.method === "POST").body, { image: "alpine:3" });
   assert.match(self.flash.text, /already running/);
-  for (const k of ["1", "2", "3", "4"]) { security.onKey(self, key(k), cx); self.data = null; security.render(self); }
+  for (const k of ["1", "2", "3", "4", "5"]) { security.onKey(self, key(k), cx); self.data = null; security.render(self); }
 });
 
 test("security view: one asked for long ago, or on another context, is not taken", () => {

@@ -116,10 +116,21 @@ An upgrade starts with a dry run. An uninstall first lists what it deletes.
 
 ![Hygiene](images/security.webp)
 
+- **Overview:** what Trivy, Kyverno, Falco and Sealed Secrets say, if the cluster has them. It shows first then.
 - **Hygiene:** ten checks, from privileged containers to missing probes, each with its fix.
 - **Access:** what you, a ServiceAccount, a user or a group can do, and who can do a given action.
 - **Policies:** PolicyReports, such as Kyverno's.
 - **Images:** a scan by `trivy` or `grype`, only when you ask.
+
+## Tools
+
+`ge`, or the sidebar. A page for each product found on the cluster, and nothing for the others.
+
+Argo CD, Trivy, Kyverno, Falco, Velero, CloudNativePG, cert-manager, Sealed Secrets, Traefik, the Vertical Pod Autoscaler, VictoriaMetrics and k3s have one. Each shows its figures, its tables and the detail of a row.
+
+From the Argo CD page you sync with options, refresh, roll back, stop an operation, turn automatic sync on or off, and delete an application. It works through Kubernetes, so it needs no Argo CD password. Every change shows what will be sent, then asks.
+
+[Add a product](plugins.md) with one file.
 
 ## Kommander
 

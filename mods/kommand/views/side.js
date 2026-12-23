@@ -15,6 +15,8 @@ import { MAUVE, PEACH, RED, YELLOW, GREEN, SIZE, stopDrag, theme, icon } from ".
 import { resource } from "./resources.js";
 import { sessions } from "./term.js";
 import * as nav from "./nav.js";
+import { readTools, openTool } from "./tool.js";
+import { toolsOf } from "../logic/tool.js";
 import { toPage, windowOpen } from "./frame.js";
 
 // The views, in order. To add one: a line here, its tab name in nav.js TABS and its module in main.js.
@@ -31,7 +33,7 @@ export const VIEWS = [
 
 /** The icon of a view, a group or a kind in sight at the root of the list; inside a group, the indent says enough. */
 const ICON = { "/pods": "pod", "apps/deployments": "deployment", "/services": "service", "networking.k8s.io/ingresses": "ingress", "/nodes": "node", "/events": "event" };
-const iconOf = (r) => r.type === "view" ? r.view.id : r.type === "group" && !r.level ? (GROUPS.some((g) => `g:${g.id}` === r.key) ? r.key.slice(2) : "ext")
+const iconOf = (r) => r.type === "view" ? r.view.id : r.key === "g:tools" ? "tools" : r.type === "group" && !r.level ? (GROUPS.some((g) => `g:${g.id}` === r.key) ? r.key.slice(2) : "ext")
   : r.type === "kind" && !r.level ? ICON[keyOfKind(r.ref.id)] ?? GROUPS.find((g) => g.kinds.some((x) => keyOfKind(x.id) === keyOfKind(r.ref.id)))?.id ?? "ext" : null;
 
 const KINDS_MS = 300000; // kommandd keeps a cluster's list of kinds five minutes
@@ -57,6 +59,8 @@ export function init(self, cx) {
     if (c === ctx()) self.kinds.of = c; // the poll drops the old answer up to a second after a switch: rowsOf can't wait
     return r;
   }, { key: ctx });
+  self.tools = {};
+  poll(self.tools, cx, 60000, async () => { const c = ctx(), r = await readTools(c); if (c === ctx()) self.tools.of = c; return r; }, { key: ctx });
   if (checking()) return;
   cx.timer.every(300, (cx) => tick(self, cx));
 }
@@ -78,7 +82,7 @@ export function tick(self, cx) {
   if (next !== s) setShared("kommand.side", next);
   self.more = below(self.scroll);
   const { data, error } = healthNow();
-  const now = [Boolean(self.handle?.is_focused()), self.more, data, error, ctx(), kindsNow(self).data, sessions().length];
+  const now = [Boolean(self.handle?.is_focused()), self.more, data, error, ctx(), kindsNow(self).data, self.tools?.data, shared("kommand.tool")?.id, sessions().length];
   if (now.every((v, i) => v === self.drawn[i])) return;
   self.drawn = now;
   cx.notify();
@@ -96,7 +100,7 @@ const state = () => stateOf(shared("kommand.side"));
 export function rowsOf(self) {
   const kinds = kindsNow(self), { data, error } = healthNow();
   return sideRows({
-    state: state(), kinds: kinds.data ?? null, failed: kinds.error ?? null, views: VIEWS, view: nav.current(), res: resource(),
+    state: state(), kinds: kinds.data ?? null, failed: kinds.error ?? null, views: VIEWS, tools: self.tools?.of === ctx() ? toolsOf(self.tools.data) : [], tool: shared("kommand.tool")?.id ?? null, view: nav.current(), res: resource(),
     ctx: ctx(), ns: ns(), data, error,
     clusters: Array.isArray(self.data) ? self.data : [], nsShown: self.height < SHORT_PX ? 2 : 3,
   });
@@ -142,6 +146,7 @@ export function act(a) {
   switch (a?.do) {
     case "view": run(a.command); break;
     case "kind": nav.openRes(a.ref); break;
+    case "tool": openTool(a.id); break;
     case "toggle": setShared("kommand.side", toggleGroup(state(), a.id)); break;
     case "pickNs": run("kommand.namespaces"); break;
     case "ns": setNs(a.ns); break;
@@ -277,6 +282,7 @@ export function render(self) {
         const right = !r.act ? "soon" : open ? `${open} open` : null;
         return row(r, r.view.glyph, right ? micro(right) : null, r.on ? t.foreground : t.muted);
       }
+      case "tool": return row(r, "·");
       case "group": return row(r, "", micro(r.open ? "▾" : "▸"), t.muted);
       case "kind": {
         const shown = self.over === r.key || cursor === r;

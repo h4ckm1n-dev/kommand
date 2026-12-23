@@ -1,0 +1,120 @@
+name = "Velero"
+about = "The cluster's backups: which are good, which are due, where they go"
+every = 60
+
+[detect]
+kinds = ["backups.velero.io"]
+
+[sources.backups]
+kinds = ["backups.velero.io"]
+[sources.schedules]
+kinds = ["schedules.velero.io"]
+[sources.storage]
+kinds = ["backupstoragelocations.velero.io"]
+[sources.restores]
+kinds = ["restores.velero.io"]
+
+[[cards]]
+title = "Backups"
+from = "backups"
+by = ".status.phase"
+tones = { Completed = "ok", Failed = "bad", FailedValidation = "bad", PartiallyFailed = "bad", "*" = "warn" }
+fresh = ".status.completionTimestamp"
+stale_days = 2
+opens = "Backups"
+[[cards]]
+title = "Storage"
+from = "storage"
+by = ".status.phase"
+tones = { Available = "ok", "*" = "bad" }
+opens = "Storage"
+
+[[tables]]
+title = "Backups"
+from = "backups"
+sort = ["-ENDED", "NAME"]
+empty = "No backup yet."
+columns = [
+  { name = "NAME", path = ".metadata.name" },
+  { name = "STATE", path = ".status.phase", tones = { Completed = "ok", Failed = "bad", FailedValidation = "bad", PartiallyFailed = "bad", "*" = "warn" }, no = "waiting" },
+  { name = "ENDED", path = ".status.completionTimestamp", as = "age" },
+  { name = "KEPT UNTIL", path = ".status.expiration" },
+  { name = "ERRORS", path = ".status.errors", tone = "bad" },
+]
+[[tables.sections]]
+title = "Backup"
+columns = [
+  { name = "Namespaces", path = ".spec.includedNamespaces[*]", no = "all" },
+  { name = "Left out", path = ".spec.excludedNamespaces[*]", no = "none" },
+  { name = "Objects saved", path = ".status.progress.itemsBackedUp" },
+  { name = "Goes to", path = ".spec.storageLocation" },
+  { name = "Why it failed", path = ".status.failureReason | .status.validationErrors[*]", tone = "bad" },
+]
+
+[[tables]]
+title = "Schedules"
+from = "schedules"
+sort = ["NAME"]
+empty = "No schedule: backups are only made by hand."
+columns = [
+  { name = "NAME", path = ".metadata.name" },
+  { name = "WHEN", path = ".spec.schedule" },
+  { name = "STATE", path = ".spec.paused", tones = { true = "warn" }, yes = "paused", no = "on" },
+  { name = "LAST", path = ".status.lastBackup", as = "age" },
+]
+
+[[tables]]
+title = "Storage"
+from = "storage"
+sort = ["!STATE", "NAME"]
+columns = [
+  { name = "NAME", path = ".metadata.name" },
+  { name = "STATE", path = ".status.phase", tones = { Available = "ok", "*" = "bad" }, no = "unknown" },
+  { name = "WHERE", path = ".spec.objectStorage.bucket" },
+  { name = "CHECKED", path = ".status.lastValidationTime", as = "age" },
+]
+[[tables.sections]]
+title = "Storage"
+columns = [{ name = "Provider", path = ".spec.provider" }, { name = "Folder", path = ".spec.objectStorage.prefix" }, { name = "Why it can't be reached", path = ".status.message", tone = "bad" }]
+
+[[tables]]
+title = "Restores"
+from = "restores"
+sort = ["-ENDED", "NAME"]
+empty = "No restore was ever made: nothing proves that these backups can be restored."
+columns = [
+  { name = "NAME", path = ".metadata.name" },
+  { name = "FROM", path = ".spec.backupName" },
+  { name = "STATE", path = ".status.phase", tones = { Completed = "ok", Failed = "bad", PartiallyFailed = "bad", FailedValidation = "bad", "*" = "warn" } },
+  { name = "ENDED", path = ".status.completionTimestamp", as = "age" },
+]
+
+[[actions]]
+name = "Back up now"
+key = "s"
+tag = "write"
+on = ["schedules.velero.io"]
+does = "Velero makes a backup with this schedule's settings, without waiting for its time."
+[actions.create]
+apiVersion = "velero.io/v1"
+kind = "Backup"
+metadata = { generateName = "{.metadata.name}-", labels = { "velero.io/schedule-name" = "{.metadata.name}" } }
+spec = "{.spec.template}"
+
+[[actions]]
+name = "Pause"
+key = "p"
+tag = "write"
+on = ["schedules.velero.io"]
+does = "No backup is made by this schedule until it is resumed."
+refuse = [{ when = { path = ".spec.paused", is = ["true"] }, say = "It is already paused." }]
+patch = { spec = { paused = true } }
+
+[[actions]]
+name = "Resume"
+key = "r"
+tag = "write"
+on = ["schedules.velero.io"]
+does = "Backups start again at the schedule's times."
+refuse = [{ when = { path = ".spec.paused", not = ["true"] }, say = "It is not paused." }]
+patch = { spec = { paused = false } }

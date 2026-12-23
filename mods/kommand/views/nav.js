@@ -1,9 +1,9 @@
 // Kommand's screens are tabs of the main area, one per view, found by their tab name ("Triage",
-// "Applications", "Timeline", "Helm", "Security", "Resources", "Logs", "Terminal"): the kommand layout has no tab bar, so the sidebar and the top bar switch between them.
+// "Applications", "Timeline", "Helm", "Security", "Tools", "Resources", "Logs", "Terminal"): the kommand layout has no tab bar, so the sidebar and the top bar switch between them.
 import { run, panes, focused, spaces, setShared } from "herdr";
 import { visible } from "../api.js";
 
-export const TABS = { triage: "Triage", apps: "Applications", history: "Timeline", helm: "Helm", security: "Security", resources: "Resources", logs: "Logs", terminal: "Terminal" };
+export const TABS = { triage: "Triage", apps: "Applications", history: "Timeline", helm: "Helm", security: "Security", tool: "Tools", resources: "Resources", logs: "Logs", terminal: "Terminal" };
 /** What the host reads in a page's props: Terminal keeps this many px for its header, over the terminal shown in its pane. */
 const HEADER = { terminal: { header: 78 } };
 

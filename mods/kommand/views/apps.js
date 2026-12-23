@@ -13,7 +13,7 @@ import { v_flex, h_flex, ScrollHandle, Input, InputState, v_virtual_list, Virtua
 import { checking, openOverlay, settings, setShared } from "herdr";
 import { call, get, ctx, ns, setNs, clusterOf, isProd, isReadOnly, isStrict, DOWN, RETRY_MS } from "../api.js";
 import { actionFor, coreKind, keyOf, labelOf, HINTS } from "../logic/keys.js";
-import { linesOf, pathOf, originOf, readyOf, isIdle, appAction, restartOf, syncOf, APP_KEYS, rowsOf, reasonOf, incidentIndex, fleetOf, usageOf, amountText, gitOf, gitText, healthWord, causeIn, unreadIn, filterApps, twinsOf, placesOf, sinceOf, nextOf, mapOf } from "../logic/apps.js";
+import { linesOf, pathOf, originOf, readyOf, isIdle, appAction, restartOf, syncOf, APP_KEYS, rowsOf, reasonOf, incidentIndex, fleetOf, usageOf, amountText, gitOf, gitText, healthWord, causeIn, unreadIn, shownApps, twinsOf, placesOf, sinceOf, nextOf, mapOf } from "../logic/apps.js";
 import { sourceLines } from "../logic/triage.js";
 import { exactName } from "../logic/ops.js";
 import { usageText, toneOf, fmtOf, pctOf } from "../logic/metrics.js";
@@ -54,7 +54,7 @@ export function init(self, cx) {
   self.inflight = null; self.next = 0; self.closed = false;
   self.clusters = null; self.clustersAt = -Infinity; self.clustersBusy = false;
   self.appId = ""; self.inside = false; self.objKey = null; self.showRaw = false; self.flash = null;
-  self.index = null; self.incidentsBusy = null; self.width = 1200; self.query = ""; self.filtering = false;
+  self.index = null; self.incidentsBusy = null; self.width = 1200; self.query = ""; self.filtering = false; self.showIdle = false;
   self.input = InputState.new({ placeholder: "filter applications" });
   self.input.on("change", (_e, cx) => { self.query = self.input.value(); cx.notify(); });
   self.input.on("submit", (_e, cx) => leaveFilter(self, cx));
@@ -108,7 +108,7 @@ export function tick(self, cx, isShown = () => nav.onScreen("apps")) {
       self.detail = r.data.detail ?? null; self.detailId = app;
       self.next = started + MIN_GAP_MS;
       // none chosen yet: the first. One that is gone leaves none, so that no key restarts its neighbour
-      if (self.data.complete !== false && (!app || !self.data.apps.length)) pick(self, self.data.apps[0]?.id ?? "");
+      if (self.data.complete !== false && (!app || !self.data.apps.length)) pick(self, (self.data.apps.find((a) => !isIdle(a)) ?? self.data.apps[0])?.id ?? "");
       refreshIncidents(self, cx);
     } else {
       self.error = r?.ok ? { message: "Unexpected answer from kommandd", raw: JSON.stringify(r.data) } : { message: r?.message ?? DOWN, raw: r?.raw ?? null };
@@ -153,8 +153,8 @@ function pick(self, id) {
 export const appsOf = (self) => (!self.error && self.place === place() && Array.isArray(self.data?.apps) ? self.data.apps : []);
 /** The selected app's detail, never another's. */
 export const detailOf = (self) => (appsOf(self).length && self.detailId === self.appId ? self.detail : null);
-/** Those the filter keeps, in the list only: the selection and the figures don't depend on it. */
-const listed = (self) => filterApps(appsOf(self), self.query);
+/** Those the list shows: the selection and the figures don't depend on it. */
+const listed = (self) => shownApps(appsOf(self), { idle: self.showIdle, query: self.query, id: self.appId });
 /** The selected app's lines and drawing, worked out once per answer and width. */
 function drawing(self) {
   const d = detailOf(self), width = Math.max(280, self.width - listWidth(self) - 48);
@@ -225,6 +225,8 @@ export function onKey(self, e, cx) {
     self.filtering = true; self.zoom = null; self.input.focus(); // an enlarged application hides the field
   } else if (k === "escape" && self.query) {
     self.query = ""; self.input.set_value("");
+  } else if (!self.inside && k === "z" && appsOf(self).some(isIdle)) {
+    self.showIdle = !self.showIdle;
   } else if (k === "gd") {
     const i = causeOf(self);
     if (i) showIncident(i.id);
@@ -267,6 +269,7 @@ function inFull(self) {
   return [subject(self)?.name, ...(detailOf(self)?.incidents ?? []).map((x) => `${x.title}. ${x.cause}`)];
 }
 export { inFull as about };
+const idleText = (self) => { const n = appsOf(self).filter(isIdle).length; return `${self.showIdle ? "hide" : "show"} the ${n === 1 ? "one" : fmtInt(n)} with nothing running`; };
 /** `?`: what the keys do where the selection is. */
 export function keys(self) {
   const line = currentLine(self), app = appsOf(self).find((a) => a.id === self.appId), row = (h, a) => a && { glyph: h.glyph, label: h.label ?? labelOf(h.key), why: a.disabled };
@@ -274,7 +277,7 @@ export function keys(self) {
     : self.inside ? OBJECT_HINTS.map((h) => row(h.key === "enter" ? { ...h, label: "open in Resources" } : h, lineAction(self, h.key, line)))
       : app ? APP_KEYS.map((h) => row(h, appAction(h.key, app, detailOf(self), isReadOnly(clusterOf(self.clusters))))) : [];
   return [...own, { glyph: "gd", label: "go to the cause, in Triage" }, self.inside ? { glyph: "←", label: "back to the applications" } : { glyph: "→", label: "go into its objects" },
-    { glyph: "/", label: "filter the applications" }, self.error?.raw && { glyph: "r", label: "see the raw error" }].filter(Boolean);
+    { glyph: "/", label: "filter the applications" }, !self.inside && appsOf(self).some(isIdle) && { glyph: "z", label: idleText(self) }, self.error?.raw && { glyph: "r", label: "see the raw error" }].filter(Boolean);
 }
 
 /** The objects the drawing leaves out: their kind's table, in their namespace. */
@@ -345,7 +348,7 @@ function fleet(self, t, apps) {
     .child(donut(id, parts, { size: 72, width: 8, center: div().text_size(SIZE.body).font_semibold().child(lost ? "–" : figure), ...(lost && { text: "not read" }) }))
     .child(v_flex().gap(3).child(small(t.dim, title).line_height(1.25)).child(lost ? small(YELLOW, "not read") : legend(parts))); };
   const git = f.git ?? { parts: [], same: 0, total: 0, unknown: 0 };
-  const tone = f.hurt ? (bad ? RED : YELLOW) : blind ? YELLOW : t.foreground, head = plural(f.total, "application") + (f.idle ? `, ${fmtInt(f.idle)} with no workload` : "");
+  const tone = f.hurt ? (bad ? RED : YELLOW) : blind ? YELLOW : t.foreground, head = `${plural(f.live, "application")}${f.idle ? `, ${fmtInt(f.idle)} more with nothing running` : ""}`;
   const state = f.hurt ? `${fmtInt(f.hurt)} to look at${blind ? ", incomplete reading" : ""}` : blind ? "Incomplete reading: state not checked" : "Nothing to look at";
   const running = [blind ? plural(f.workloads, "known workload", "known workloads") : `${fmtInt(f.ready)} of ${plural(f.workloads, "workload")} ready`, f.hosts && plural(f.hosts, "address", "addresses")].filter(Boolean).join(" · ");
   if (isShort(self)) return h_flex().id("app-fleet").h(32).flex_none().px(20).gap(16).items_center().border_b_1().border_color(t.border)
@@ -390,7 +393,7 @@ function list(self, t, apps) {
     .child(h_flex().id("app-filter").h(32).flex_none().mx(8).mt(8).px(8).gap(6).items_center().rounded(8).bg(CARD).border_1().border_color(on ? MAUVE : t.border)
       .child(keyCap(t, "/")).child(Input.new(self.input).flex_1().h_full().text_color(t.foreground))
       .when(on, (el) => el.child(small(t.dim, `${fmtInt(kept.length)} / ${fmtInt(apps.length)}`))))
-    .when(!rows.length, (el) => el.child(div().p(20).text_color(t.dim).child("No application matches. Esc clears the filter.")))
+    .when(!rows.length, (el) => el.child(div().p(20).text_color(t.dim).child(self.query ? "No application matches. Esc clears the filter." : "Nothing is running here.")))
     .child(div().relative().flex_1().min_h(0).p(8)
       .child(v_virtual_list("app-rows", rows.length, rows.map(rowH(self)), (i) => rows[i]?.app?.id ?? `head-${rows[i]?.head}`, (range) => rows.slice(range.start, range.end).map((r) => row(self, t, r, twins)))
         .size_full().track_scroll(self.listScroll)
@@ -398,7 +401,8 @@ function list(self, t, apps) {
           if (!apps.some((a) => a.id === id)) return; // a title
           pick(self, id); self.inside = false; self.objKey = null; self.handle?.focus(); tick(self, cx); cx.notify();
         }))
-      .child(Scrollbar.vertical("app-rows").absolute().inset_0()));
+      .child(Scrollbar.vertical("app-rows").absolute().inset_0()))
+    .when(!self.query && apps.some(isIdle), (el) => el.child(h_flex().h(32).flex_none().px(12).items_center().border_t_1().border_color(t.border).child(keyHint(self, t, "z", "z", idleText(self)))));
 }
 
 /** One object of the drawing. */
@@ -477,7 +481,7 @@ function about(self, t, app) {
         .child(h_flex().gap(8).items_center().min_w(0).child(div().text_size(SIZE.head).font_semibold().truncate().child(app.name))
           .when(Boolean(placesOf(app)), (el) => el.child(div().flex_none().max_w(260).truncate().text_color(t.muted).child(`in ${placesOf(app)}`))))
         .child(h_flex().gap(8).items_center().min_w(0)
-          .child(div().flex_none().text_color(idle ? t.muted : lv.color).child(idle ? "No known workload" : app.level === "ok" ? lv.word : `${lv.glyph} ${lv.word}`))
+          .child(div().flex_none().text_color(idle ? t.muted : lv.color).child(idle ? "Nothing running" : app.level === "ok" ? lv.word : `${lv.glyph} ${lv.word}`))
           .when(app.level !== "ok", (el) => el.child(div().min_w(0).truncate().child([d?.incidents?.length ? "" : reasonOf(app), since].filter(Boolean).join(" · ")))))
         .child(div().truncate().text_size(SIZE.small).text_color(t.muted).child(from))
         .when(Boolean(word), (el) => el.child(div().truncate().text_size(SIZE.small).text_color(g.health === "Degraded" ? RED : YELLOW).child(`Health according to Argo CD: ${word}`)))

@@ -40,4 +40,4 @@ Recording the history takes at most 24 watches per cluster and one small request
 
 ### Can I extend it?
 
-Yes, with your own actions, columns, aliases and jumps, in [one file](configuration.md). There are no plugins.
+Yes, with your own actions, columns, aliases and jumps, in [one file](configuration.md). A product Kommand doesn't know gets its own page from [a plugin](plugins.md): one file that says what to read and show, and holds no code.

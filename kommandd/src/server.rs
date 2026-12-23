@@ -23,7 +23,7 @@ use crate::{
     forwards::{self, Forwards},
     helm, history, hygiene,
     kube::{classify, ClusterStatus, Kube},
-    logs, many, metrics, nodes, objects, ops,
+    logs, many, metrics, nodes, objects, ops, plugins,
     policy::{resolve, Policy},
     pulse, rbac, scan, seal, settings, shell,
     tables::{self, rows, source::Source, ErrorKind, TableError, TableResponse, Tables},
@@ -51,6 +51,10 @@ impl AppState {
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/v1/health", get(health))
+        .route("/v1/plugins", get(plugins::list))
+        .route("/v1/plugins/page", get(plugins::page::page))
+        .route("/v1/plugins/detail", get(plugins::page::detail))
+        .route("/v1/plugins/act", post(plugins::act::act))
         .route("/v1/clusters", get(clusters))
         .route("/v1/resources", get(resources))
         .route("/v1/table", get(table))

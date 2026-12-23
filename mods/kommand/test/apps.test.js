@@ -1,7 +1,7 @@
 import { test, before, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { register } from "node:module";
-import { linesOf, pathOf, expiry, restartOf, syncOf, appAction, rowsOf, reasonOf, incidentIndex, fleetOf, usageOf, gitText, sinceOf, nextOf, mapOf, causeIn, unreadIn, filterApps, twinsOf } from "../logic/apps.js";
+import { linesOf, pathOf, expiry, restartOf, syncOf, appAction, rowsOf, shownApps, reasonOf, incidentIndex, fleetOf, usageOf, gitText, sinceOf, nextOf, mapOf, causeIn, unreadIn, filterApps, twinsOf } from "../logic/apps.js";
 
 register("./stub-host.js", import.meta.url);
 let ui, host, resetHost, setShared, shared, api, apps, bar, GREEN, MAUVE;
@@ -191,10 +191,18 @@ test("bar: kommand.apps shows the tab", () => {
 const SYNC = (name, severity) => ({ id: `argo_sync:Application:argocd/${name}`, rule: "argo_sync", severity, subject: { kind: "Application", namespace: "argocd", name } });
 
 test("list: what needs a look, what runs, what runs nothing; the reason without the name", () => {
-  assert.deepEqual(rowsOf(APPS).map((r) => r.head ?? r.app.name), ["Look at first", "shop", "Running", "kube-system", "Without a workload", "shop-bootstrap"]);
+  assert.deepEqual(rowsOf(APPS).map((r) => r.head ?? r.app.name), ["Look at first", "shop", "Running", "kube-system", "Nothing running", "shop-bootstrap"]);
   assert.deepEqual(rowsOf(null), []);
   assert.deepEqual(["shop is degraded · jobs: 0/1 ready", "shop: sync failed", "shop-worker keeps crashing", null].map((reason) => reasonOf({ name: "shop", reason })),
     ["degraded · jobs: 0/1 ready", "sync failed", "shop-worker keeps crashing", ""]);
+});
+
+test("list: what runs nothing is left out until asked for, searched for, or selected", () => {
+  const names = (o) => shownApps(APPS, o).map((a) => a.name);
+  assert.deepEqual(names(), ["shop", "kube-system"]);
+  assert.deepEqual(names({ idle: true }).length, 3);
+  assert.deepEqual(names({ query: "boot" }), ["shop-bootstrap"]);
+  assert.deepEqual(names({ id: APPS[2].id }).length, 3);
 });
 
 const argo = (name, git, extra = {}) => ({ ...APPS[0], id: `argo:argocd/${name}`, name, level: "ok", reason: null, ready: 2, git, ...extra });

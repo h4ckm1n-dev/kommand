@@ -50,6 +50,7 @@ const productOf = (g) => PRODUCT[g] ?? g;
 // the host's localeCompare puts every capital before "cert-manager"
 const byLabel = (a, b) => a.label.toLowerCase().localeCompare(b.label.toLowerCase());
 
+const NO_TOOLS = "no-tools"; // remembered when folded: open until then
 const RECENT_SHOWN = 3, RECENT_KEPT = 8, TIP_SHOWN = 12;
 const groupOf = (id) => id.split("/").slice(0, -2).join("/");
 
@@ -196,9 +197,10 @@ const sum = (list) => list.reduce((a, b) => ({ critical: a.critical + b.critical
 /**
  * The sidebar from top to bottom, in three parts: {top: namespace scope, mid: views and resources (scrolls),
  * foot: clusters}. A row is {key, type, label, …}; one with `act` can be clicked or reached by the keyboard.
+ * `tools`: those found on the cluster (/v1/plugins), `tool` the one shown.
  * `data`, `error`: the bar's /v1/incidents answer, or why it failed. `view`: the screen shown; `res`: the resource Resources is on; `failed`: discovery's error, if any.
  */
-export function sideRows({ state, kinds = null, failed = null, views = [], view = null, res = null, ns = "", ctx = null, data = null, error = null, clusters = [], nsShown = 3 }) {
+export function sideRows({ state, kinds = null, failed = null, views = [], tools = [], tool = null, view = null, res = null, ns = "", ctx = null, data = null, error = null, clusters = [], nsShown = 3 }) {
   const { groups, custom, has, twice } = catalog(kinds);
   const trouble = troubleOf(data), doubt = unreadOf(data, error);
   const isOpen = (id) => state.open.includes(id);
@@ -237,6 +239,11 @@ export function sideRows({ state, kinds = null, failed = null, views = [], view 
     const triage = v.id === "triage";
     mid.push({ key: `v:${v.id}`, type: "view", label: v.label, view: v, on: view === v.id, trouble: triage ? counts : null, doubt: triage ? doubtsOf(data, error).map(doubtText).join("\n") || null : null,
       waiting: triage && Boolean(ctx) && !counts && !error, act: v.live ? { do: "view", command: v.command } : null });
+  }
+  if (tools.length) { // what this cluster has, and nothing else
+    const open = !isOpen(NO_TOOLS);
+    mid.push({ key: "g:tools", type: "group", label: "Tools", level: 0, parent: null, open, first: true, tip: "The products found on this cluster, each with its page", trouble: null, doubt: null, act: { do: "toggle", id: NO_TOOLS } });
+    if (open) mid.push(...tools.map((x) => ({ key: `t:${x.id}`, type: "tool", label: x.name, level: 1, parent: "g:tools", tip: x.about, on: view === "tool" && tool === x.id, act: { do: "tool", id: x.id } })));
   }
   mid.push({ key: "l:res", type: "label", label: "RESOURCES", hint: "res" });
   if (failed && !kinds) mid.push({ key: "n:failed", type: "note", bad: true, label: "Cluster types could not be read: basic list", tip: [failed.message, failed.raw].filter(Boolean).join("\n") });
@@ -294,7 +301,7 @@ export function sideKey(rows, cur, key) {
 
 /** The key hints for the row the cursor is on. */
 export function hintsFor(row) {
-  const enter = { kind: "open", view: "open", scope: "switch", ns: "choose", cluster: "choose" }[row?.type];
+  const enter = { kind: "open", view: "open", tool: "open", scope: "switch", ns: "choose", cluster: "choose" }[row?.type];
   return [
     ...(enter ? [{ glyph: "↵", label: enter }] : []),
     ...(row?.type === "group" ? [{ glyph: row.open ? "←" : "→", label: row.open ? "collapse" : "expand" }] : []),

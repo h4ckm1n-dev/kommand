@@ -140,7 +140,6 @@ It works daily on k3s and OrbStack clusters. Before you rely on it, know that:
 - EKS, GKE and AKS haven't been tried.
 - A burst of hundreds of changes on a distant cluster hasn't been measured. 5,000 simulated pods on a local one load in under 0.2 s ([method](docs/spikes/2026-12-m0-latency.md)).
 - Not every screen has been checked by hand since the last changes.
-- Triage has no rule yet for a volume nearly full or a Service without endpoints.
 - The history records only while your Mac runs, and only clusters you opened in the last 7 days. Rebuilt hours can't show every manual change.
 - A drain stops if the daemon stops; the node stays cordoned.
 - Who-can is computed from RBAC, so it doesn't see a cloud provider's IAM.

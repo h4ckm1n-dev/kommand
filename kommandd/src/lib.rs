@@ -25,6 +25,7 @@ pub mod nodes;
 pub mod objects;
 pub mod ops;
 pub mod placement;
+pub mod plugins;
 pub mod policy;
 pub mod pulse;
 pub mod rbac;
