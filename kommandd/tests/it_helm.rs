@@ -160,11 +160,11 @@ async fn a_release_from_values_to_uninstall() {
     assert_eq!(l["releases"][0]["name"], "web", "{l}");
     assert_eq!(l["releases"][0]["status"], "deployed");
 
-    // masked unless asked
+    // masked unless asked (a mark is random hex: it can hold "8080")
     let (_, v) = a.get("values", "").await;
     let masked = v["text"].as_str().unwrap().to_string();
     assert!(
-        !masked.contains(OLD) && !masked.contains("8080"),
+        !masked.contains(OLD) && !masked.contains("port: 8080"),
         "{masked}"
     );
     let (_, v) = a.get("values", "&reveal=true").await;
