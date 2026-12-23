@@ -113,12 +113,15 @@ async fn ensure_ns(c: &kube::Client) {
     }
 }
 
+/// The time alone isn't enough: a Mac's clock counts microseconds, and two tests can start in the same one.
 fn unique(prefix: &str) -> String {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let i = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let n = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    format!("{prefix}-{n}")
+    format!("{prefix}-{n}-{i}")
 }
 
 #[tokio::test]
