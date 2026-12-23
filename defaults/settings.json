@@ -1,0 +1,9 @@
+{
+  "theme": {
+    "dark": "Catppuccin Mocha",
+    "light": "Catppuccin Mocha"
+  },
+  "telemetry": false,
+  "font": "JetBrainsMono Nerd Font",
+  "ui_font": "JetBrainsMono Nerd Font"
+}

@@ -1,0 +1,11 @@
+name: An idea
+description: A feature, or a problem Triage should detect
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes: {label: "What were you trying to do?", description: "The situation, before the solution."}
+    validations: {required: true}
+  - type: textarea
+    id: idea
+    attributes: {label: "What would help?", description: "For a new Triage rule: the YAML of an object that shows the problem."}

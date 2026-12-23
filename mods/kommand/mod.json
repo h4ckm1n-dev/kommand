@@ -1,0 +1,97 @@
+{
+  "place": "none",
+  "title": "Kommand",
+  "focusable": true,
+  "palette": [
+    {
+      "title": "Triage",
+      "command": "kommand.triage",
+      "words": "incidents problems health"
+    },
+    {
+      "title": "Applications",
+      "command": "kommand.apps",
+      "words": "apps argo helm graph relations"
+    },
+    {
+      "title": "Timeline",
+      "command": "kommand.history",
+      "words": "history changes diff git"
+    },
+    {
+      "title": "Helm",
+      "command": "kommand.helm",
+      "words": "releases chart values revisions rollback upgrade"
+    },
+    {
+      "title": "Security",
+      "command": "kommand.security",
+      "words": "hygiene rights rbac who-can policies kyverno images scan trivy vulnerabilities"
+    },
+    {
+      "title": "Kommander…",
+      "command": "kommand.resources",
+      "words": "command center go run anything search kubernetes resource kind pods actions settings shortcuts ⌘K"
+    },
+    {
+      "title": "Go to the sidebar",
+      "command": "kommand.sidebar",
+      "words": "sidebar keyboard navigation ⌘L"
+    },
+    {
+      "title": "Switch context…",
+      "command": "kommand.contexts",
+      "words": "context cluster kubeconfig"
+    },
+    {
+      "title": "Switch namespace…",
+      "command": "kommand.namespaces",
+      "words": "namespace ns"
+    },
+    {
+      "title": "Settings…",
+      "command": "kommand.settings",
+      "words": "preferences options configuration production read-only opacity font ⌘,"
+    },
+    {
+      "title": "Themes…",
+      "command": "kommand.themes",
+      "words": "theme colors colours dark light appearance ghostty catppuccin"
+    },
+    {
+      "title": "Logs",
+      "command": "kommand.logs",
+      "words": "tail follow all pods namespace output"
+    },
+    {
+      "title": "Terminal",
+      "command": "kommand.terminalpage",
+      "words": "shell console local mac page"
+    },
+    {
+      "title": "Terminal over this page",
+      "command": "kommand.terminal",
+      "words": "shell console local mac window ⌘J"
+    },
+    {
+      "title": "Open or switch terminals…",
+      "command": "kommand.terminals",
+      "words": "shell pod session tab ⌘⇧J"
+    },
+    {
+      "title": "End this terminal",
+      "command": "kommand.end",
+      "words": "close kill shell exit ⌘⇧W"
+    },
+    {
+      "title": "Open an address of this terminal…",
+      "command": "kommand.urls",
+      "words": "url link browser web ⌘⇧U"
+    },
+    {
+      "title": "Port forwards",
+      "command": "kommand.forwards",
+      "words": "port-forward tunnel localhost"
+    }
+  ]
+}

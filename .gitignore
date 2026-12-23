@@ -1,0 +1,4 @@
+/target
+/.claude/worktrees/
+.trail/cache/
+__pycache__/

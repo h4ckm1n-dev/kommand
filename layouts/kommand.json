@@ -1,0 +1,103 @@
+{
+  "id": "root",
+  "type": "row",
+  "titlebar": "none",
+  "traffic_lights": [
+    12,
+    16
+  ],
+  "background": "canvas",
+  "window_opacity": 0.8,
+  "theme": {
+    "light": "Catppuccin Mocha",
+    "dark": "Catppuccin Mocha"
+  },
+  "ui_font": ".SystemUIFont",
+  "terminal_padding": [
+    14,
+    12
+  ],
+  "divider": {
+    "width": 1,
+    "color": "#00000000",
+    "hover": "accent"
+  },
+  "children": [
+    {
+      "id": "sidebar",
+      "type": "block",
+      "content": {
+        "mod": "kommand",
+        "props": {
+          "view": "side"
+        }
+      },
+      "size": {
+        "px": 224
+      },
+      "min": 160,
+      "max": 360,
+      "window_drag": true
+    },
+    {
+      "id": "work",
+      "type": "column",
+      "resizable": false,
+      "children": [
+        {
+          "id": "bar",
+          "type": "block",
+          "content": {
+            "mod": "kommand",
+            "props": {
+              "view": "bar"
+            }
+          },
+          "size": {
+            "px": 44
+          },
+          "window_drag": true
+        },
+        {
+          "id": "work-body",
+          "type": "row",
+          "padding": 12,
+          "gap": 8,
+          "children": [
+            {
+              "id": "main",
+              "type": "block",
+              "content": {
+                "tab": "active",
+                "pane": {
+                  "gap": 8,
+                  "radius": 8,
+                  "background": "background",
+                  "lone": true,
+                  "border": {
+                    "width": 1,
+                    "color": "border"
+                  },
+                  "focus": {
+                    "width": 1,
+                    "color": "input"
+                  },
+                  "header": {
+                    "content": {
+                      "mod": "kommand",
+                      "props": {
+                        "view": "pane"
+                      }
+                    },
+                    "height": 32,
+                    "reveal": "hover"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,72 @@
+{
+  "global": {
+    "cmd-q": "app.quit",
+    "cmd-h": "app.hide",
+    "cmd-alt-h": "app.hide_others",
+    "cmd-m": "window.minimize",
+    "cmd-k": "kommand.resources",
+    "cmd-,": "kommand.settings",
+    "cmd-l": "kommand.sidebar",
+    "cmd-j": "kommand.terminal",
+    "cmd-shift-j": "kommand.terminals",
+    "cmd-b": "layout.toggle:sidebar",
+    "cmd-w": "kommand.close",
+    "ctrl-tab": "kommand.next",
+    "ctrl-shift-tab": "kommand.prev",
+    "cmd-shift-]": "tab.next",
+    "cmd-shift-[": "tab.prev",
+    "cmd-shift-w": "kommand.end",
+    "cmd-shift-enter": "pane.zoom",
+    "cmd-alt-left": "pane.go:left",
+    "cmd-alt-right": "pane.go:right",
+    "cmd-alt-up": "pane.go:up",
+    "cmd-alt-down": "pane.go:down",
+    "cmd-=": "app.zoom_in",
+    "cmd-+": "app.zoom_in",
+    "cmd--": "app.zoom_out",
+    "cmd-0": "app.zoom_reset",
+    "cmd-shift-u": "kommand.urls",
+    "cmd-alt-shift-left": "pane.resize:left",
+    "cmd-alt-shift-right": "pane.resize:right",
+    "cmd-alt-shift-up": "pane.resize:up",
+    "cmd-alt-shift-down": "pane.resize:down"
+  },
+  "terminal": {
+    "cmd-f": "terminal.search",
+    "cmd-a": "terminal.select_all",
+    "cmd-c": "terminal.copy",
+    "cmd-v": "terminal.paste",
+    "ctrl-v": "terminal.paste_image",
+    "alt-left": "send:\u001bb",
+    "alt-right": "send:\u001bf",
+    "alt-backspace": "send:\u0017",
+    "cmd-left": "send:\u0001",
+    "cmd-right": "send:\u0005",
+    "cmd-backspace": "send:\u0015",
+    "cmd-up": {
+      "command": "terminal.scroll",
+      "args": {
+        "pages": -0.5
+      }
+    },
+    "cmd-down": {
+      "command": "terminal.scroll",
+      "args": {
+        "pages": 0.5
+      }
+    },
+    "cmd-shift-space": "terminal.select",
+    "cmd-shift-up": {
+      "command": "terminal.adjust_selection",
+      "args": {
+        "direction": "up"
+      }
+    },
+    "cmd-shift-down": {
+      "command": "terminal.adjust_selection",
+      "args": {
+        "direction": "down"
+      }
+    }
+  }
+}

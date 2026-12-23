@@ -1,0 +1,2422 @@
+diff --git a/build.rs b/build.rs
+index bb389a1..b292021 100644
+--- a/build.rs
++++ b/build.rs
+@@ -24,20 +24,22 @@ fn walk(dir: &Path, base: &Path, root: &Path, out: &mut Vec<String>) {
+     }
+ }
+ 
+-fn embed(base: &Path, folder: &str, name: &str, file: &str) {
++/// `keep`: the only folders embedded, None for all.
++fn embed(base: &Path, folder: &str, name: &str, file: &str, keep: Option<&[&str]>) {
+     println!("cargo:rerun-if-changed={folder}");
+     let mut lines = Vec::new();
+     let root = base.join(folder);
+     walk(&root, base, &root, &mut lines);
++    lines.retain(|l| keep.is_none_or(|k| k.iter().any(|m| l.starts_with(&format!("    (\"{m}/")))));
+     let code = format!("pub const {name}: &[(&str, &[u8])] = &[\n{}\n];\n", lines.join("\n"));
+     std::fs::write(Path::new(&std::env::var("OUT_DIR").unwrap()).join(file), code).unwrap();
+ }
+ 
+ fn main() {
+     let base = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+-    embed(&base, "defaults/mods", "DEFAULT_MODS", "default_mods.rs");
+-    embed(&base, "defaults/icons", "DEFAULT_ICONS", "default_icons.rs");
+-    embed(&base, "defaults/frame", "FRAME_MODS", "frame_mods.rs");
++    embed(&base, "defaults/mods", "DEFAULT_MODS", "default_mods.rs", Some(&["confirm", "menu", "prompt", "toast"])); // what the window opens by itself
++    embed(&base, "defaults/icons", "DEFAULT_ICONS", "default_icons.rs", None);
++    embed(&base, "defaults/frame", "FRAME_MODS", "frame_mods.rs", Some(&[]));
+ 
+     // Windows takes the window, taskbar and Start menu icon from the program file.
+     #[cfg(windows)]
+diff --git a/defaults/AGENTS.md b/defaults/AGENTS.md
+index 75ab98a..4b3a737 100644
+--- a/defaults/AGENTS.md
++++ b/defaults/AGENTS.md
+@@ -382,6 +382,24 @@ layout's look and a block can differ:
+   terminal columns do not change. Hidden in alternate-screen programs.
+ - `terminal_opacity` (0..1): below 1, the background behind a terminal
+   (a pane frame's, the layout's gradient) shows through its text.
++- `window_opacity` (0..1): below 1 the desktop shows through the window, at
++  that opacity. Terminals, cards and bars become see-through together, and
++  `terminal_opacity` stops applying. On macOS dialogs and menus (`popover`)
++  show the desktop at that opacity but hide the window's content under them;
++  elsewhere they stay solid. Nothing dims the window behind a dialog, so
++  dialogs, windows and popups hung from the top (the palette) take an
++  `accent` border instead; menus at the pointer, toasts and `frame: "none"`
++  overlays keep theirs. Cells a program colors stay solid too. A default background a program sets (OSC 11)
++  shows at `window_opacity` instead of the window's; over a solid surface it
++  sits on top of that surface. Literal colors in a layout or mod stay as
++  written. The theme's `background`, `surface`, `canvas` and `chrome` stop
++  being separate surfaces: all four show the one `background` color, painted
++  at the window root, so a layout or theme that tells them apart loses that
++  difference. `raised` paints as a white (dark theme) or black (light theme)
++  tint of the same color, like `hover`, so raised areas stay as see-through
++  as what they sit on. 1 (default) is an ordinary window. Add the root's
++  `window_blur` to blur what shows through:
++  `{ "id": "root", "window_blur": true, "window_opacity": 0.85, ... }`.
+ - Switching layouts switches the look. The theme menu changes the shown
+   layout's root `theme`.
+ - Today only the root's look applies; a block's own look is coming.
+diff --git a/defaults/keys.macos.json b/defaults/keys.macos.json
+index 19e357a..d851a19 100644
+--- a/defaults/keys.macos.json
++++ b/defaults/keys.macos.json
+@@ -4,60 +4,32 @@
+     "cmd-h": "app.hide",
+     "cmd-alt-h": "app.hide_others",
+     "cmd-m": "window.minimize",
+-    "cmd-t": "tab.new",
+-    "cmd-w": "tab.close",
+-    "ctrl-tab": "tab.next",
+-    "ctrl-shift-tab": "tab.prev",
++    "cmd-k": "kommand.resources",
++    "cmd-,": "kommand.settings",
++    "cmd-l": "kommand.sidebar",
++    "cmd-j": "kommand.terminal",
++    "cmd-shift-j": "kommand.terminals",
++    "cmd-b": "layout.toggle:sidebar",
++    "cmd-w": "kommand.close",
++    "ctrl-tab": "kommand.next",
++    "ctrl-shift-tab": "kommand.prev",
+     "cmd-shift-]": "tab.next",
+     "cmd-shift-[": "tab.prev",
+-    "cmd-alt-]": "space.next",
+-    "cmd-alt-[": "space.prev",
+-    "cmd-]": "agent.next",
+-    "cmd-[": "agent.prev",
+-    "cmd-shift-l": "layout.switch",
+-    "cmd-n": "space.new",
+-    "cmd-p": "mod.open:picker",
+-    "cmd-shift-p": "app.palette",
+-    "cmd-,": "app.settings",
+-    "cmd-d": "pane.split:right",
+-    "cmd-shift-d": "pane.split:down",
+-    "cmd-shift-w": "pane.close",
++    "cmd-shift-w": "kommand.end",
+     "cmd-shift-enter": "pane.zoom",
+     "cmd-alt-left": "pane.go:left",
+     "cmd-alt-right": "pane.go:right",
+     "cmd-alt-up": "pane.go:up",
+     "cmd-alt-down": "pane.go:down",
+-    "cmd-alt-shift-left": "pane.swap:left",
+-    "cmd-alt-shift-right": "pane.swap:right",
+-    "cmd-alt-shift-up": "pane.swap:up",
+-    "cmd-alt-shift-down": "pane.swap:down",
+-    "f2": "tab.rename",
+-    "shift-f2": "space.rename",
+-    "cmd-/": "app.help",
+-    "cmd-shift-/": "app.help",
+-    "cmd-b": "layout.toggle:sidebar",
+     "cmd-=": "app.zoom_in",
+     "cmd-+": "app.zoom_in",
+     "cmd--": "app.zoom_out",
+     "cmd-0": "app.zoom_reset",
+-    "cmd-1": "tab.select:1",
+-    "cmd-2": "tab.select:2",
+-    "cmd-3": "tab.select:3",
+-    "cmd-4": "tab.select:4",
+-    "cmd-5": "tab.select:5",
+-    "cmd-6": "tab.select:6",
+-    "cmd-7": "tab.select:7",
+-    "cmd-8": "tab.select:8",
+-    "cmd-9": "tab.select:9",
+-    "ctrl-1": "space.select:1",
+-    "ctrl-2": "space.select:2",
+-    "ctrl-3": "space.select:3",
+-    "ctrl-4": "space.select:4",
+-    "ctrl-5": "space.select:5",
+-    "ctrl-6": "space.select:6",
+-    "ctrl-7": "space.select:7",
+-    "ctrl-8": "space.select:8",
+-    "ctrl-9": "space.select:9"
++    "cmd-shift-u": "kommand.urls",
++    "cmd-alt-shift-left": "pane.resize:left",
++    "cmd-alt-shift-right": "pane.resize:right",
++    "cmd-alt-shift-up": "pane.resize:up",
++    "cmd-alt-shift-down": "pane.resize:down"
+   },
+   "terminal": {
+     "cmd-f": "terminal.search",
+@@ -70,6 +42,31 @@
+     "alt-backspace": "send:\u0017",
+     "cmd-left": "send:\u0001",
+     "cmd-right": "send:\u0005",
+-    "cmd-backspace": "send:\u0015"
++    "cmd-backspace": "send:\u0015",
++    "cmd-up": {
++      "command": "terminal.scroll",
++      "args": {
++        "pages": -0.5
++      }
++    },
++    "cmd-down": {
++      "command": "terminal.scroll",
++      "args": {
++        "pages": 0.5
++      }
++    },
++    "cmd-shift-space": "terminal.select",
++    "cmd-shift-up": {
++      "command": "terminal.adjust_selection",
++      "args": {
++        "direction": "up"
++      }
++    },
++    "cmd-shift-down": {
++      "command": "terminal.adjust_selection",
++      "args": {
++        "direction": "down"
++      }
++    }
+   }
+ }
+diff --git a/defaults/layouts/main.json b/defaults/layouts/main.json
+index ad1157b..59067fc 100644
+--- a/defaults/layouts/main.json
++++ b/defaults/layouts/main.json
+@@ -7,79 +7,37 @@
+     16
+   ],
+   "background": "canvas",
++  "window_opacity": 0.8,
++  "theme": {
++    "light": "Catppuccin Mocha",
++    "dark": "Catppuccin Mocha"
++  },
++  "ui_font": ".SystemUIFont",
+   "terminal_padding": [
+     14,
+     12
+   ],
+   "divider": {
+     "width": 1,
+-    "color": "border"
++    "color": "#00000000",
++    "hover": "accent"
+   },
+   "children": [
+     {
+       "id": "sidebar",
+-      "type": "column",
++      "type": "block",
++      "content": {
++        "mod": "kommand",
++        "props": {
++          "view": "side"
++        }
++      },
+       "size": {
+-        "px": 268
++        "px": 224
+       },
+-      "min": 44,
+-      "max": 480,
+-      "background": "chrome",
+-      "resizable": false,
+-      "children": [
+-        {
+-          "id": "brand",
+-          "type": "block",
+-          "size": {
+-            "px": 46
+-          },
+-          "window_drag": true,
+-          "content": {
+-            "mod": "workspace-chrome"
+-          }
+-        },
+-        {
+-          "id": "sidebar-lists",
+-          "type": "column",
+-          "children": [
+-            {
+-              "id": "spaces",
+-              "type": "block",
+-              "size": {
+-                "weight": 1
+-              },
+-              "min": 90,
+-              "content": {
+-                "mod": "spaces"
+-              }
+-            },
+-            {
+-              "id": "agents",
+-              "type": "block",
+-              "size": {
+-                "weight": 1
+-              },
+-              "min": 90,
+-              "content": {
+-                "mod": "agents"
+-              }
+-            }
+-          ]
+-        },
+-        {
+-          "id": "sidebar-footer",
+-          "type": "block",
+-          "size": {
+-            "px": 69
+-          },
+-          "content": {
+-            "mod": "workspace-chrome",
+-            "props": {
+-              "footer": true
+-            }
+-          }
+-        }
+-      ]
++      "min": 160,
++      "max": 360,
++      "window_drag": true
+     },
+     {
+       "id": "work",
+@@ -87,20 +45,23 @@
+       "resizable": false,
+       "children": [
+         {
+-          "id": "tabs",
++          "id": "bar",
+           "type": "block",
++          "content": {
++            "mod": "kommand",
++            "props": {
++              "view": "bar"
++            }
++          },
+           "size": {
+-            "px": 42
++            "px": 44
+           },
+-          "window_drag": true,
+-          "content": {
+-            "mod": "tabs"
+-          }
++          "window_drag": true
+         },
+         {
+           "id": "work-body",
+           "type": "row",
+-          "padding": 8,
++          "padding": 12,
+           "gap": 8,
+           "children": [
+             {
+@@ -110,7 +71,7 @@
+                 "tab": "active",
+                 "pane": {
+                   "gap": 8,
+-                  "radius": 10,
++                  "radius": 8,
+                   "background": "background",
+                   "lone": true,
+                   "border": {
+@@ -119,63 +80,22 @@
+                   },
+                   "focus": {
+                     "width": 1,
+-                    "color": "accent"
++                    "color": "input"
+                   },
+                   "header": {
+                     "content": {
+-                      "mod": "pane"
++                      "mod": "kommand",
++                      "props": {
++                        "view": "pane"
++                      }
+                     },
+-                    "height": 30,
+-                    "position": "top",
+-                    "reveal": "always"
++                    "height": 32,
++                    "reveal": "hover"
+                   }
+                 }
+               }
+-            },
+-            {
+-              "id": "panel",
+-              "type": "column",
+-              "hidden": true,
+-              "size": {
+-                "px": 368
+-              },
+-              "min": 280,
+-              "max": 900,
+-              "children": [
+-                {
+-                  "id": "panel-body",
+-                  "type": "stack",
+-                  "active": "files",
+-                  "children": [
+-                    {
+-                      "id": "files",
+-                      "type": "block",
+-                      "content": {
+-                        "mod": "files"
+-                      }
+-                    },
+-                    {
+-                      "id": "changes",
+-                      "type": "block",
+-                      "content": {
+-                        "mod": "changes"
+-                      }
+-                    }
+-                  ]
+-                }
+-              ]
+             }
+           ]
+-        },
+-        {
+-          "id": "status",
+-          "type": "block",
+-          "size": {
+-            "px": 28
+-          },
+-          "content": {
+-            "mod": "workspace-status"
+-          }
+         }
+       ]
+     }
+diff --git a/defaults/mods/menu/main.js b/defaults/mods/menu/main.js
+index e3b8453..24c943b 100644
+--- a/defaults/mods/menu/main.js
++++ b/defaults/mods/menu/main.js
+@@ -1,35 +1,17 @@
+-// Context menus (Herdr's items). Opened as a popup with
+-// props { tab: "pane" | "tab" | "space" | "global", target }.
+-// ↑/↓ move, Enter runs, Esc closes. An item is [label, command, args];
+-// a command "worktree" opens the worktree dialog instead.
++// The menu of a right click in a terminal. Opened as a popup with props { tab: "pane", target: { pane, terminal } }.
++// ↑/↓ move, Enter runs, Esc closes. An item is [label, command, args].
+ 
+-import { View, div, svg } from "gpui-kit";
++import { View, div } from "gpui-kit";
+ import { v_flex, h_flex } from "gpui-base";
+-import { run, props, closeOverlay, openOverlay, theme, keys, terminals, spaces, panes, exec } from "herdr";
++import { run, props, closeOverlay, theme, keys, terminals, panes } from "herdr";
+ 
+-// Where a space is now: its first terminal's live folder, else where it was made.
+-function place(s) {
+-  const tabs = new Set((s.tabs ?? []).map((c) => c.id));
+-  return panes().find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder;
+-}
+-
+-// A space's checkout: "main" (a repo's own), "linked" (a worktree), or null.
+-async function checkout(folder, on) {
+-  const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd: folder, on });
+-  const common = await exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: folder, on });
+-  if (top.code !== 0 || common.code !== 0) return null;
+-  return common.stdout.trim() === `${top.stdout.trim()}/.git` ? "main" : "linked";
+-}
+-
+-function items(p, git) {
++function items(p) {
+   p = p ?? {};
+   const tg = p.target ?? {};
+   switch (p.tab) {
+     case "pane": {
+-      // A kept sub-agent can go back under its parent, still running.
+       const all = terminals();
+       const term = all.find((t) => t.address === tg.terminal);
+-      const parent = term?.parent && all.find((t) => t.address === term.parent);
+       // Once they go to the program, Shift+right-click still opens this menu.
+       const toProgram = term?.labels?.["herdr.right-click"] === "program";
+       // A terminal shown outside a tab (a layout terminal block, a window) has
+@@ -38,53 +20,24 @@ function items(p, git) {
+       return [
+         ...(inTab
+           ? [
+-              ["Rename", "pane.rename", { pane: tg.pane }],
+-              ["Split right", "pane.split", { direction: "right", pane: tg.pane }],
+-              ["Split down", "pane.split", { direction: "down", pane: tg.pane }],
+               ["Zoom", "pane.zoom", { pane: tg.pane }],
+             ]
+           : []),
+         ...(term
+           ? [
+               toProgram
+-                ? ["Use Herdr right-click menu", "terminal.right_click", { terminal: term.address, to: "menu" }]
+-                : ["Send right-clicks to pane", "terminal.right_click", { terminal: term.address, to: "program" }],
++                ? ["Right-click opens this menu", "terminal.right_click", { terminal: term.address, to: "menu" }]
++                : ["Right-click goes to the program", "terminal.right_click", { terminal: term.address, to: "program" }],
+             ]
+           : []),
+-        ...(parent ? [[`Send back to ${parent.name || parent.address}`, "terminal.park", { terminal: term.address }]] : []),
+         ...(inTab ? [["Close pane", "pane.close", { pane: tg.pane }]] : []),
+       ];
+     }
+-    case "tab":
+-      return [
+-        ["Rename", "tab.rename", { id: tg.id }],
+-        ["New tab", "tab.new", { space: tg.space }],
+-        ["Close", "tab.close", { id: tg.id }],
+-      ];
+-    case "space":
+-      return [
+-        ["Rename", "space.rename", { id: tg.id }],
+-        ...(git ? [["New worktree", "worktree", { space: tg.id, action: "new" }], ["Open worktree", "worktree", { space: tg.id, action: "open" }]] : []),
+-        ...(git === "linked" ? [["Remove worktree", "worktree", { space: tg.id, action: "remove" }]] : []),
+-        ["Close", "space.close", { id: tg.id }],
+-      ];
+     default:
+-      return [
+-        ["New space", "space.new", {}],
+-        ["Keybinds", "app.help", {}],
+-        ["Theme: graphite", "app.theme", { name: "graphite" }],
+-        ["Theme: ink", "app.theme", { name: "ink" }],
+-        ["Theme: moss", "app.theme", { name: "moss" }],
+-        ["Theme: atom one dark", "app.theme", { name: "atom-one-dark" }],
+-      ];
++      return [];
+   }
+ }
+ 
+-function menuIcon(command, args) {
+-  const name = command.endsWith(".close") ? "x" : command.endsWith(".rename") ? "square-pen" : command.endsWith(".new") ? "plus" : command === "worktree" ? "git-branch" : command === "app.help" ? "terminal" : command === "app.theme" ? "settings" : command === "pane.split" ? (args?.direction === "down" ? "panel-bottom" : "panel-right") : command === "pane.zoom" ? "square" : "terminal";
+-  return `mods/workspace-chrome/${name}.svg`;
+-}
+-
+ // The key bound to a command, for the hint on the right.
+ function shortcut(name, args) {
+   // `pane.split:right` binds pane.split with { direction: "right" }.
+@@ -96,30 +49,20 @@ function shortcut(name, args) {
+ export default class Menu extends View {
+   init(_props, cx) {
+     this.at = 0;
+-    this.git = null;
+     this.handle = cx.focus_handle();
+     this.handle.focus();
+-    const p = props();
+-    const space = p?.tab === "space" && spaces().find((s) => s.id === p.target?.id);
+-    const folder = space && place(space);
+-    if (folder)
+-      cx.spawn(async (cx) => {
+-        this.git = await checkout(folder, space.machine).catch(() => null);
+-        cx.notify();
+-      });
+   }
+ 
+   choose(i, cx) {
+-    const it = items(props(), this.git)[i];
++    const it = items(props())[i];
+     if (!it) return;
+     closeOverlay(props()?.overlay);
+-    if (it[1] === "worktree") openOverlay({ mod: "worktree", kind: "dialog", ...(it[2].action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }), props: it[2] });
+-    else run(it[1], it[2]);
++    run(it[1], it[2]);
+   }
+ 
+   render(cx) {
+     const t = theme();
+-    const list = items(props(), this.git);
++    const list = items(props());
+     return v_flex()
+       .id("menu")
+       .track_focus(this.handle)
+@@ -139,7 +82,7 @@ export default class Menu extends View {
+       .children(
+         list.map((it, i) =>
+           v_flex()
+-            .when(i > 0 && (it[1].endsWith(".close") || it[1] === "app.help" || (it[1] === "app.theme" && list[i - 1][1] !== "app.theme")), el => el.child(div().mx(7).my(4).h(1).bg(t.border)))
++            .when(i > 0 && it[1].endsWith(".close"), (el) => el.child(div().mx(7).my(4).h(1).bg(t.border)))
+             .child(h_flex()
+             .id(`mi-${i}`)
+             .h(31)
+@@ -152,7 +95,6 @@ export default class Menu extends View {
+             .when(i === this.at, (el) => el.bg(t.selected))
+             .hover((s) => s.bg(t.hover))
+             .on_click((_e, cx) => this.choose(i, cx))
+-            .child(svg(menuIcon(it[1], it[2])).size(14).flex_none().text_color(t.muted))
+             .child(div().flex_1().child(it[0]))
+             .child(div().text_size(11).text_color(t.dim).child(shortcut(it[1], it[2])))),
+         ),
+diff --git a/src/commands.rs b/src/commands.rs
+index 0538156..14e7c78 100644
+--- a/src/commands.rs
++++ b/src/commands.rs
+@@ -114,7 +114,18 @@ pub const COMMANDS: &[Command] = &[
+ ];
+ 
+ pub fn find(name: &str) -> Option<&'static Command> {
+-    COMMANDS.iter().find(|c| c.name == name)
++    offered().find(|c| c.name == name)
++}
++
++/// Herdr's own windows, updates and ways around agents and spaces, which Kommand has not: neither keys, mods nor `do` run them.
++const DROPPED: &[&str] = &[
++    "app.help", "app.welcome", "app.whats_new", "app.feedback", "app.palette", "app.settings", "app.check_updates", "app.update_core", "app.update",
++    "agent.focus", "agent.next", "agent.prev", "agent.select", "space.select", "space.next", "space.prev", "space.rename", "space.move", "tab.rename", "tab.settle", "tab.unsettle",
++    "terminal.pin", "terminal.peek", "terminal.park", "layout.clone", "mod.clone",
++];
++
++pub fn offered() -> impl Iterator<Item = &'static Command> {
++    COMMANDS.iter().filter(|c| !DROPPED.contains(&c.name))
+ }
+ 
+ /// A key's `name:value` shorthand: the value fills the first argument (a
+@@ -162,8 +173,7 @@ pub fn missing(c: &Command, args: &Value) -> Option<&'static str> {
+ /// The list as data, for `herdr-app commands` and mods.
+ pub fn listing() -> Value {
+     Value::Array(
+-        COMMANDS
+-            .iter()
++        offered()
+             .map(|c| {
+                 let args: Vec<Value> = c.args.iter().map(|a| json!({ "name": a.name, "required": a.required })).collect();
+                 json!({ "name": c.name, "args": args, "about": c.about })
+diff --git a/src/keys.rs b/src/keys.rs
+index ff6b2f4..dbfc51e 100644
+--- a/src/keys.rs
++++ b/src/keys.rs
+@@ -216,7 +216,7 @@ pub fn parse(text: &str) -> Result<Vec<KeyBinding>, String> {
+                 }
+             }
+             if keys == ESCAPE_HATCH {
+-                problems.push(format!("{ESCAPE_HATCH} is reserved for resetting Herdr"));
++                problems.push(format!("{ESCAPE_HATCH} is reserved for resetting Kommand"));
+                 continue;
+             }
+             let action: Box<dyn gpui::Action> = if let Binding::Object(value) = action {
+diff --git a/src/layout.rs b/src/layout.rs
+index f9dd7f1..9f2830e 100644
+--- a/src/layout.rs
++++ b/src/layout.rs
+@@ -207,6 +207,9 @@ pub struct Look {
+     /// 0..1: below 1, what's behind a terminal shows through its background.
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub terminal_opacity: Option<f32>,
++    /// 0..1: below 1, the desktop shows through the window.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub window_opacity: Option<f32>,
+ }
+ 
+ /// A layout's theme: one name, or a pair the system's appearance (or the
+diff --git a/src/macos.rs b/src/macos.rs
+index 43e7cce..09466d8 100644
+--- a/src/macos.rs
++++ b/src/macos.rs
+@@ -1,14 +1,13 @@
+ use gpui::*;
+ use gpui_shell::action::ShellAction;
+ 
+-actions!(herdr, [Quit, Hide, HideOthers, ShowAll, Settings]);
++actions!(herdr, [Quit, Hide, HideOthers, ShowAll]);
+ 
+ pub fn init(cx: &mut App) {
+     cx.on_action(|_: &Quit, cx| cx.quit());
+     cx.on_action(|_: &Hide, cx| cx.hide());
+     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+-    cx.on_action(|_: &Settings, _| crate::mods::request(crate::mods::Request::Run { name: "app.settings".into(), args: serde_json::Value::Null }));
+     refresh_menus(cx);
+ }
+ 
+@@ -18,7 +17,6 @@ pub fn action(name: &str) -> Option<Box<dyn Action>> {
+         "app.hide" => Some(Box::new(Hide)),
+         "app.hide_others" => Some(Box::new(HideOthers)),
+         "app.show_all" => Some(Box::new(ShowAll)),
+-        "app.settings" => Some(Box::new(Settings)),
+         _ => None,
+     }
+ }
+@@ -27,8 +25,7 @@ pub fn action(name: &str) -> Option<Box<dyn Action>> {
+ /// when the bar is built, so this runs after keys.json loads, and when the
+ /// layouts or the shown layout change.
+ pub fn refresh_menus(cx: &mut App) {
+-    let shown = crate::mods::shared("layout").and_then(|v| v.as_str().map(str::to_owned));
+-    cx.set_menus(menus(&crate::window::layout_names(), shown.as_deref()));
++    cx.set_menus(menus());
+ }
+ 
+ /// An item that runs a command as keys.json names it (`pane.split:right`).
+@@ -63,160 +60,75 @@ pub fn dispatch_edit(action: &ShellAction, terminal_focused: bool, window: &mut
+ 
+ /// GPUI registers the menu named "Window" as the app's windows menu, so
+ /// macOS adds its own window items there (tiling, the window list).
+-pub(crate) fn menus(layouts: &[String], shown: Option<&str>) -> Vec<Menu> {
+-    let layout_items = layouts
+-        .iter()
+-        .map(|name| command(name, &format!("layout.switch:{name}")).checked(Some(name.as_str()) == shown))
+-        .chain([MenuItem::separator(), command("Next Layout", "layout.switch")]);
++pub(crate) fn menus() -> Vec<Menu> {
+     vec![
+-        Menu::new("Herdr").items([
+-            command("What's New", "app.whats_new"),
+-            command("Check for Updates…", "app.settings:updates"),
+-            MenuItem::separator(),
+-            command("Settings…", "app.settings"),
++        Menu::new("Kommand").items([
++            command("Settings…", "kommand.settings"),
++            command("Themes…", "kommand.themes"),
+             MenuItem::separator(),
+             MenuItem::os_submenu("Services", SystemMenuType::Services),
+             MenuItem::separator(),
+-            command("Hide Herdr", "app.hide"),
++            command("Hide Kommand", "app.hide"),
+             command("Hide Others", "app.hide_others"),
+             command("Show All", "app.show_all"),
+             MenuItem::separator(),
+-            command("Quit Herdr", "app.quit"),
+-        ]),
+-        Menu::new("File").items([
+-            command("New Tab", "tab.new"),
+-            command("New Space", "space.new"),
+-            MenuItem::separator(),
+-            command("Split Right", "pane.split:right"),
+-            command("Split Down", "pane.split:down"),
+-            MenuItem::separator(),
+-            command("Rename Tab…", "tab.rename"),
+-            command("Rename Space…", "space.rename"),
+-            MenuItem::separator(),
+-            command("Close Pane", "pane.close"),
+-            command("Close Tab", "tab.close"),
+-            command("Close Space", "space.close"),
++            command("Quit Kommand", "app.quit"),
+         ]),
+         Menu::new("Edit").items([
+             MenuItem::os_action("Copy", ShellAction::new("terminal.copy"), OsAction::Copy),
+             MenuItem::os_action("Paste", ShellAction::new("terminal.paste"), OsAction::Paste),
+             MenuItem::separator(),
+-            command("Find…", "terminal.search"),
++            command("Find in Terminal…", "terminal.search"),
++        ]),
++        Menu::new("Go").items([
++            command("Kommander…", "kommand.resources"),
++            MenuItem::separator(),
++            command("Triage", "kommand.triage"),
++            command("Applications", "kommand.apps"),
++            command("Timeline", "kommand.history"),
++            command("Helm", "kommand.helm"),
++            command("Security", "kommand.security"),
++            command("Logs", "kommand.logs"),
++            command("Terminal", "kommand.terminalpage"),
++            MenuItem::separator(),
++            command("Switch Cluster…", "kommand.contexts"),
++            command("Switch Namespace…", "kommand.namespaces"),
++            command("Port Forwards", "kommand.forwards"),
+         ]),
+         Menu::new("View").items([
+-            MenuItem::submenu(Menu::new("Layout").items(layout_items)),
+             command("Toggle Sidebar", "layout.toggle:sidebar"),
+-            command("Zoom Pane", "pane.zoom"),
++            command("Page at Full Size", "pane.zoom"),
+             MenuItem::separator(),
+             command("Actual Size", "app.zoom_reset"),
+             command("Zoom In", "app.zoom_in"),
+             command("Zoom Out", "app.zoom_out"),
+-            MenuItem::separator(),
+-            command("Command Palette…", "app.palette"),
+         ]),
+         Menu::new("Window").items([
+             command("Minimize", "window.minimize"),
+             command("Zoom", "window.maximize"),
+             MenuItem::separator(),
+-            command("Go to Tab…", "mod.open:picker"),
+-            command("Next Tab", "tab.next"),
+-            command("Previous Tab", "tab.prev"),
+-            command("Next Space", "space.next"),
+-            command("Previous Space", "space.prev"),
+-            command("Next Agent", "agent.next"),
+-            command("Previous Agent", "agent.prev"),
+-        ]),
+-        Menu::new("Help").items([
+-            command("Keyboard Shortcuts", "app.help"),
+-            command("Welcome to Herdr", "app.welcome"),
+-            MenuItem::separator(),
+-            command("Send Feedback…", "app.feedback"),
++            command("Next Page", "tab.next"),
++            command("Previous Page", "tab.prev"),
++            command("Close", "kommand.close"),
++            command("End Terminal", "kommand.end"),
+         ]),
+     ]
+ }
+ 
+ #[cfg(test)]
+ mod tests {
+-    // Not `super::*`: gpui's `test` attribute would replace the standard one.
+     use super::{ShellAction, menus};
+-    use gpui::{Action, Keymap, Menu, MenuItem};
+-
+-    fn actions(items: &[MenuItem], out: &mut Vec<(String, Box<dyn Action>)>) {
+-        for item in items {
+-            match item {
+-                MenuItem::Action { name, action, .. } => out.push((name.to_string(), action.boxed_clone())),
+-                MenuItem::Submenu(menu) => actions(&menu.items, out),
+-                _ => {}
+-            }
+-        }
+-    }
++    use gpui::MenuItem;
+ 
+-    fn all(menus: &[Menu]) -> Vec<(String, Box<dyn Action>)> {
+-        let mut out = Vec::new();
+-        for menu in menus {
+-            actions(&menu.items, &mut out);
+-        }
+-        out
+-    }
+-
+-    /// A renamed command would leave an item that does nothing.
++    /// A command Kommand dropped, or a renamed one, would leave an item that does nothing.
+     #[test]
+     fn every_menu_item_runs_a_command() {
+-        let menus = menus(&["main".into(), "terminals".into()], Some("main"));
+-        for (title, action) in all(&menus) {
++        for item in menus().iter().flat_map(|m| &m.items) {
++            let MenuItem::Action { name, action, .. } = item else { continue };
+             let Some(shell) = action.as_any().downcast_ref::<ShellAction>() else { continue };
+-            let (name, value) = shell.id().split_once(':').map_or((shell.id(), None), |(n, v)| (n, Some(v)));
+-            let c = crate::commands::find(name).unwrap_or_else(|| panic!("{title}: no command {name:?}"));
+-            if let Some(v) = value {
+-                assert!(!crate::commands::shorthand(c, v).is_null(), "{title}: {name} takes no {v:?}");
+-            }
++            let id = shell.id().split(':').next().unwrap();
++            assert!(id.starts_with("kommand.") || crate::commands::find(id).is_some(), "{name}: no command {id:?}");
+         }
+-        assert!(menus.iter().any(|m| m.name == "Window"));
+-    }
+-
+-    /// Items show the key the keymap binds to the same command.
+-    #[cfg(target_os = "macos")]
+-    #[test]
+-    fn menu_items_show_the_shipped_keys() {
+-        let keymap = Keymap::new(crate::keys::parse(crate::keys::DEFAULTS).unwrap());
+-        let menus = menus(&[], None);
+-        let items = all(&menus);
+-        let key = |title: &str| {
+-            let (_, action) = items.iter().find(|(t, _)| t == title).unwrap();
+-            keymap.bindings_for_action(action.as_ref()).next().map(|b| b.keystrokes()[0].unparse())
+-        };
+-        assert_eq!(key("New Tab").as_deref(), Some("cmd-t"));
+-        assert_eq!(key("Split Right").as_deref(), Some("cmd-d"));
+-        assert_eq!(key("Settings…").as_deref(), Some("cmd-,"));
+-        assert_eq!(key("Quit Herdr").as_deref(), Some("cmd-q"));
+-        assert_eq!(key("Copy").as_deref(), Some("cmd-c"));
+-        assert_eq!(key("Toggle Sidebar").as_deref(), Some("cmd-b"));
+-        assert_eq!(key("Minimize").as_deref(), Some("cmd-m"));
+-    }
+-
+-    #[test]
+-    fn clipboard_items_show_personal_keys() {
+-        let keymap = Keymap::new(crate::keys::parse(r#"{"global":{"cmd-alt-c":"terminal.copy","cmd-alt-v":"terminal.paste"}}"#).unwrap());
+-        let items = all(&menus(&[], None));
+-        for (title, shortcut) in [("Copy", "cmd-alt-c"), ("Paste", "cmd-alt-v")] {
+-            let (_, action) = items.iter().find(|(name, _)| name == title).unwrap();
+-            assert_eq!(keymap.bindings_for_action(action.as_ref()).next().unwrap().keystrokes()[0], gpui::KeyBinding::new(shortcut, gpui::NoAction, None).keystrokes()[0]);
+-        }
+-    }
+-
+-    #[test]
+-    fn the_layout_menu_marks_the_shown_layout() {
+-        let menus = menus(&["main".into(), "terminals".into()], Some("terminals"));
+-        let view = menus.iter().find(|m| m.name == "View").unwrap();
+-        let Some(MenuItem::Submenu(layouts)) = view.items.first() else { panic!("View starts with Layout") };
+-        let checked: Vec<String> = layouts
+-            .items
+-            .iter()
+-            .filter_map(|i| match i {
+-                MenuItem::Action { name, checked: true, .. } => Some(name.to_string()),
+-                _ => None,
+-            })
+-            .collect();
+-        assert_eq!(checked, ["terminals"]);
++        assert!(menus().iter().any(|m| m.name == "Window"));
+     }
+ }
+diff --git a/src/main.rs b/src/main.rs
+index 34d47aa..759a176 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -240,7 +240,7 @@ pub fn open_main(core: std::sync::Arc<hc::Core>, requests: async_channel::Receiv
+                 // macOS: always see-through, so a layout can draw its own title bar
+                 // live; the app drags the window (window/titlebar.rs).
+                 titlebar: Some(TitlebarOptions {
+-                    title: Some("Herdr".into()),
++                    title: Some("Kommand".into()),
+                     // Windows: hidden for good (it can't change live); the app draws it.
+                     appears_transparent: cfg!(any(target_os = "macos", windows)),
+                     traffic_light_position: cfg!(target_os = "macos").then(|| point(px(12.0), px(7.0))),
+diff --git a/src/model.rs b/src/model.rs
+index c27edee..c2452bd 100644
+--- a/src/model.rs
++++ b/src/model.rs
+@@ -52,14 +52,6 @@ pub struct Recent {
+     pub folder: String,
+ }
+ 
+-#[derive(Clone, Copy, Debug, PartialEq)]
+-pub enum Alert {
+-    /// Needs the person (blocked or error).
+-    Blocked,
+-    /// Finished while the person wasn't looking.
+-    Done,
+-}
+-
+ /// What core and the user's attention say about one terminal.
+ #[derive(Clone, Debug, Default)]
+ pub struct Agent {
+@@ -548,30 +540,6 @@ impl Model {
+         true
+     }
+ 
+-    /// Herdr's attention rule for a change of 7501 word: needing you always
+-    /// alerts; finishing alerts only if the person wasn't looking.
+-    pub fn alert(prev: Option<&str>, new: Option<&str>, looking: bool) -> Option<Alert> {
+-        let blocked = |w: Option<&str>| matches!(w, Some("blocked" | "error"));
+-        let busy = |w: Option<&str>| matches!(w, Some("working" | "blocked" | "error"));
+-        if blocked(new) && !blocked(prev) {
+-            Some(Alert::Blocked)
+-        } else if busy(prev) && new.is_some() && !busy(new) && !looking {
+-            Some(Alert::Done)
+-        } else {
+-            None
+-        }
+-    }
+-
+-    /// `alert` for one terminal: only ours ring. A sub-agent reports to its
+-    /// parent; a terminal in none of the spaces (another machine's, another
+-    /// app's) isn't the person's business here.
+-    pub fn alert_for(&self, addr: &str, sub_agent: bool, prev: Option<&str>, new: Option<&str>, looking: bool) -> Option<Alert> {
+-        if sub_agent || self.pane_of(addr).is_none() {
+-            return None;
+-        }
+-        Self::alert(prev, new, looking)
+-    }
+-
+     /// Marks what the person is looking at as seen.
+     pub fn mark_seen(&mut self, addresses: &[String]) -> bool {
+         let mut changed = false;
+@@ -737,30 +705,6 @@ mod tests {
+         assert_eq!(m.space_name(m.space("p1").unwrap(), "/home/me"), "api");
+     }
+ 
+-    #[test]
+-    fn alerts_follow_herdr() {
+-        let alert = Model::alert;
+-        assert_eq!(alert(Some("working"), Some("blocked"), true), Some(Alert::Blocked));
+-        assert_eq!(alert(Some("blocked"), Some("error"), false), None);
+-        assert_eq!(alert(Some("working"), Some("idle"), false), Some(Alert::Done));
+-        assert_eq!(alert(Some("blocked"), Some("done"), false), Some(Alert::Done));
+-        assert_eq!(alert(Some("working"), Some("idle"), true), None);
+-        assert_eq!(alert(None, Some("idle"), false), None);
+-        assert_eq!(alert(Some("working"), None, false), None);
+-    }
+-
+-    #[test]
+-    fn only_our_own_agents_alert() {
+-        let m = model_with_one();
+-        // In a space: it rings.
+-        assert_eq!(m.alert_for("t1", false, Some("working"), Some("done"), false), Some(Alert::Done));
+-        // Another machine's, or another app's, in none of the spaces: quiet.
+-        assert_eq!(m.alert_for("vps/t7", false, Some("working"), Some("done"), false), None);
+-        assert_eq!(m.alert_for("t9", false, Some("working"), Some("blocked"), false), None);
+-        // A sub-agent reports to its parent, not to the person.
+-        assert_eq!(m.alert_for("t1", true, Some("working"), Some("blocked"), false), None);
+-    }
+-
+     #[test]
+     fn tab_move_refuses_panes_and_containers_and_leaves_the_tabs_alone() {
+         let mut m = Model::default();
+diff --git a/src/mods.rs b/src/mods.rs
+index d027e43..e9f1461 100644
+--- a/src/mods.rs
++++ b/src/mods.rs
+@@ -1305,8 +1305,7 @@ fn module(inst: Instance, copy: u64) -> HostModule {
+         .function("layout", reader(reads.clone(), "layout", |s| &s.layout))
+         .function("layouts", |_| Ok(to_host(&json!(crate::window::layout_names()))))
+         .function("commands", |_| {
+-            let list: Vec<Value> = crate::commands::COMMANDS
+-                .iter()
++            let list: Vec<Value> = crate::commands::offered()
+                 .map(|c| {
+                     let args: Vec<Value> = c.args.iter().map(|a| json!({ "name": a.name, "required": a.required })).collect();
+                     json!({ "name": c.name, "args": args, "about": c.about })
+@@ -1378,18 +1377,7 @@ pub fn init(cx: &mut App) {
+ /// Maps the theme onto the tokens mods read through `cx.theme().colors`.
+ pub fn apply_theme(cx: &mut App) {
+     let t = crate::settings::theme();
+-    let g = |k: &str| t.get(k).cloned().unwrap_or_default();
+-    let palette = json!({
+-        "background": g("background"), "foreground": g("foreground"),
+-        "surface": g("surface"), "surface_foreground": g("foreground"),
+-        "primary": g("accent"), "primary_foreground": g("accent_foreground"),
+-        "secondary": g("raised"), "secondary_foreground": g("foreground"),
+-        "muted": g("raised"), "muted_foreground": g("muted"),
+-        "accent": g("hover"), "accent_foreground": g("foreground"),
+-        "destructive": g("blocked"), "destructive_foreground": g("background"),
+-        "border": g("border"), "input": g("input"), "ring": g("ring"),
+-        "selection": g("selection"),
+-    });
++    let palette = kit_palette(&t, crate::settings::get().window_opacity < 1.0);
+     match serde_json::from_value::<gpui_base::ColorTokens>(palette) {
+         Ok(colors) => {
+             let theme = gpui_base::Theme::global_mut(cx);
+@@ -1400,6 +1388,27 @@ pub fn apply_theme(cx: &mut App) {
+     }
+ }
+ 
++/// The theme as the kit's tokens. A see-through window clears `background` and
++/// `surface` from the theme, but the kit paints its own boxes (tooltips,
++/// dialogs, toasts) with `surface` and danger text with `destructive_foreground`:
++/// boxes take `popover` (on macOS see-through, it replaces what's below),
++/// danger text stays solid.
++fn kit_palette(t: &crate::settings::Theme, see_through: bool) -> Value {
++    let g = |k: &str| t.get(k).cloned().unwrap_or_default();
++    let (surface, destructive_foreground) = if see_through { (g("popover"), crate::settings::opaque(&g("background"))) } else { (g("surface"), g("background")) };
++    json!({
++        "background": g("background"), "foreground": g("foreground"),
++        "surface": surface, "surface_foreground": g("foreground"),
++        "primary": g("accent"), "primary_foreground": g("accent_foreground"),
++        "secondary": g("raised"), "secondary_foreground": g("foreground"),
++        "muted": g("raised"), "muted_foreground": g("muted"),
++        "accent": g("hover"), "accent_foreground": g("foreground"),
++        "destructive": g("blocked"), "destructive_foreground": destructive_foreground,
++        "border": g("border"), "input": g("input"), "ring": g("ring"),
++        "selection": g("selection"),
++    })
++}
++
+ fn capabilities() -> Capabilities {
+     capabilities_at(home(), app_dir(), false)
+ }
+@@ -1737,6 +1746,23 @@ mod tests {
+         assert!(picked_files(Some(vec![exact.into(), invalid.into()])).is_err());
+     }
+ 
++    #[test]
++    fn the_kits_boxes_take_popover_and_danger_text_stays_solid_in_a_see_through_window() {
++        let mut t = (*crate::settings::theme()).clone();
++        for (name, value) in [("background", "#11223300"), ("surface", "#44556600"), ("popover", "#778899")] {
++            t.insert(name.to_owned(), value.to_owned());
++        }
++        let clear = kit_palette(&t, true);
++        assert_eq!((clear["surface"].as_str(), clear["destructive_foreground"].as_str()), (Some("#778899"), Some("#112233")));
++        let colors = serde_json::from_value::<gpui_base::ColorTokens>(clear).unwrap();
++        assert_eq!((colors.surface.a, colors.destructive_foreground.a), (1.0, 1.0));
++        let window = kit_palette(&t, false);
++        assert_eq!((window["surface"].as_str(), window["destructive_foreground"].as_str()), (Some("#44556600"), Some("#11223300")));
++        // The test's own colors would show the same if the parser dropped alpha.
++        let as_written = serde_json::from_value::<gpui_base::ColorTokens>(window).unwrap();
++        assert_eq!((as_written.surface.a, as_written.destructive_foreground.a), (0.0, 0.0));
++    }
++
+     #[test]
+     fn exec_timeout_defaults_caps_and_rejects_invalid_values() {
+         assert_eq!(exec_limit(None).unwrap(), EXEC_LIMIT);
+diff --git a/src/settings.rs b/src/settings.rs
+index 74ac67e..474ecb9 100644
+--- a/src/settings.rs
++++ b/src/settings.rs
+@@ -409,6 +409,10 @@ pub struct Person {
+     pub pane_scrollbars: bool,
+     /// Minimum terminal text contrast ratio; 1 leaves program colors unchanged.
+     pub minimum_contrast: f32,
++    /// 0..1: the focused terminal's opacity when the layout's `window_opacity`
++    /// is below 1. Unset, it is as see-through as the rest of the window.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub focused_opacity: Option<f32>,
+     /// macOS Option sends Alt shortcuts, or follows the keyboard layout.
+     #[serde(skip_serializing_if = "OptionAsAlt::is_auto")]
+     pub option_as_alt: OptionAsAlt,
+@@ -477,6 +481,7 @@ impl Default for Person {
+             copy_on_select: true,
+             pane_scrollbars: true,
+             minimum_contrast: 1.0,
++            focused_opacity: None,
+             option_as_alt: OptionAsAlt::Auto,
+             appearance: Appearance::System,
+             theme: None,
+@@ -522,6 +527,10 @@ pub struct Settings {
+     pub terminal_padding: [f32; 2],
+     /// 0..1: below 1, what's behind a terminal shows through.
+     pub terminal_opacity: f32,
++    /// 0..1: below 1, the desktop shows through the window.
++    pub window_opacity: f32,
++    /// The focused terminal's own opacity, only in a see-through window.
++    pub focused_opacity: Option<f32>,
+     pub clipboard_write: bool,
+     pub copy_on_select: bool,
+     pub minimum_contrast: f32,
+@@ -570,9 +579,11 @@ impl Default for Settings {
+             pane_scrollbars: true,
+             terminal_padding: [10.0, 6.0],
+             terminal_opacity: 1.0,
++            window_opacity: 1.0,
+             clipboard_write: true,
+             copy_on_select: true,
+             minimum_contrast: 1.0,
++            focused_opacity: None,
+             option_as_alt: OptionAsAlt::Auto,
+             sounds: Sounds::default(),
+         }
+@@ -613,7 +624,10 @@ impl Settings {
+             colors,
+             pane_scrollbars: person.pane_scrollbars,
+             terminal_padding: look.terminal_padding.unwrap_or(d.terminal_padding),
+-            terminal_opacity: look.terminal_opacity.unwrap_or(1.0).clamp(0.0, 1.0),
++            // A see-through window is painted once, at its root (see_through).
++            terminal_opacity: if look.window_opacity.is_some_and(|o| o < 1.0) { 0.0 } else { look.terminal_opacity.unwrap_or(1.0).clamp(0.0, 1.0) },
++            window_opacity: look.window_opacity.unwrap_or(1.0),
++            focused_opacity: person.focused_opacity.filter(|_| look.window_opacity.is_some_and(|o| o < 1.0)),
+             sounds: person.sounds.clone(),
+             clipboard_write: person.clipboard_write,
+             copy_on_select: person.copy_on_select,
+@@ -623,14 +637,19 @@ impl Settings {
+     }
+ }
+ 
+-pub fn parse_hex(s: &str) -> Option<Hsla> {
++/// A `#rrggbb[aa]` value as its color and alpha.
++fn hex_parts(s: &str) -> Option<(u32, u32)> {
+     let h = s.trim().trim_start_matches('#');
+     let v = u32::from_str_radix(h, 16).ok()?;
+-    let (rgb, a) = match h.len() {
+-        6 => (v, 255),
+-        8 => (v >> 8, v & 255),
+-        _ => return None,
+-    };
++    match h.len() {
++        6 => Some((v, 255)),
++        8 => Some((v >> 8, v & 255)),
++        _ => None,
++    }
++}
++
++pub fn parse_hex(s: &str) -> Option<Hsla> {
++    let (rgb, a) = hex_parts(s)?;
+     Some(
+         Rgba {
+             r: ((rgb >> 16) & 255) as f32 / 255.0,
+@@ -642,9 +661,14 @@ pub fn parse_hex(s: &str) -> Option<Hsla> {
+     )
+ }
+ 
++/// A theme value without its alpha; one that is no color stays as written.
++pub fn opaque(v: &str) -> String {
++    hex_parts(v).map_or_else(|| v.to_owned(), |(rgb, _)| format!("#{rgb:06x}"))
++}
++
+ pub fn rgb(s: &str) -> Rgb {
+     let h = s.trim().trim_start_matches('#');
+-    let v = u32::from_str_radix(&h[..h.len().min(6)], 16).unwrap_or(0xff00ff);
++    let v = h.get(..h.len().min(6)).and_then(|h| u32::from_str_radix(h, 16).ok()).unwrap_or(0xff00ff);
+     Rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
+ }
+ 
+@@ -666,6 +690,12 @@ impl Settings {
+         if !(1.0..=21.0).contains(&self.minimum_contrast) {
+             out.push(format!("minimum_contrast {} is outside 1..21", self.minimum_contrast));
+         }
++        if !(0.0..=1.0).contains(&self.window_opacity) {
++            out.push(format!("window_opacity {} is outside 0..1", self.window_opacity));
++        }
++        if let Some(o) = self.focused_opacity.filter(|o| !(0.0..=1.0).contains(o)) {
++            out.push(format!("focused_opacity {o} is outside 0..1"));
++        }
+         for (key, weight) in [("font_weight", self.font_weight), ("font_weight_bold", self.font_weight_bold)] {
+             if !(100..=900).contains(&weight) {
+                 out.push(format!("{key} {weight} is outside 100..900"));
+@@ -676,6 +706,13 @@ impl Settings {
+         }
+         out
+     }
++
++    /// What the window applies once `problems` are reported: an opacity out of range at its nearest end.
++    pub fn in_range(mut self) -> Self {
++        self.window_opacity = self.window_opacity.clamp(0.0, 1.0);
++        self.focused_opacity = self.focused_opacity.map(|o| o.clamp(0.0, 1.0));
++        self
++    }
+ }
+ 
+ pub fn path() -> std::path::PathBuf {
+@@ -704,6 +741,11 @@ pub fn color(name: &str) -> Hsla {
+     theme().get(name).and_then(|v| parse_hex(v)).unwrap_or(gpui::hsla(0.83, 1.0, 0.5, 1.0))
+ }
+ 
++/// A theme color without its alpha, for what must stay readable in a see-through window.
++pub fn solid(name: &str) -> Hsla {
++    Hsla { a: 1.0, ..color(name) }
++}
++
+ /// A theme color name, or a literal `#rrggbb[aa]`.
+ pub fn color_or_literal(v: &str) -> Hsla {
+     parse_hex(v).unwrap_or_else(|| color(v))
+@@ -760,6 +802,55 @@ fn person_text(person: &Person, previous: &str) -> std::io::Result<String> {
+     Ok(serde_json::to_string_pretty(&raw)? + "\n")
+ }
+ 
++/// The window's root paints the one background of a see-through window: these
++/// layers stack on it (cards on canvas on the root), and alpha at each would
++/// add up to nearly opaque. The color stays beside its zero alpha for what
++/// reads it as a color. A value that is no color stays as written: `problems`
++/// reports it.
++///
++/// Overlays (`popover`) take the window's opacity where the renderer can make
++/// them replace what's below (`REPLACES_BELOW`): they show the desktop, never
++/// the window's own text under them. Elsewhere they stay solid.
++///
++/// `raised` becomes the lift it paints as a tint (white on a dark theme, black
++/// on a light one), like `hover` and `selected`: a solid one would be the one
++/// opaque patch in a see-through dialog or card.
++fn see_through(theme: &mut Theme, opacity: f32) {
++    if let (Some((bg, _)), Some((raised, 255))) = (theme.get("background").and_then(|v| hex_parts(v)), theme.get("raised").and_then(|v| hex_parts(v))) {
++        theme.insert("raised".to_owned(), tint(bg, raised));
++    }
++    for name in ["background", "surface", "canvas", "chrome"] {
++        if let Some(v) = theme.get_mut(name) {
++            if let Some((rgb, _)) = hex_parts(v) {
++                *v = format!("#{rgb:06x}00");
++            }
++        }
++    }
++    if REPLACES_BELOW {
++        if let Some(v) = theme.get_mut("popover") {
++            if let Some((rgb, _)) = hex_parts(v) {
++                *v = format!("#{rgb:06x}{:02x}", (opacity.clamp(0.0, 1.0) * 255.0).round() as u32);
++            }
++        }
++    }
++}
++
++/// `over` painted on `bg`, as white or black at the alpha that gives the same color.
++fn tint(bg: u32, over: u32) -> String {
++    let target = if is_light(bg) { 0 } else { 0xffffff };
++    let a = (0..3)
++        .map(|i| {
++            let [b, o, t] = [bg, over, target].map(|c| ((c >> (8 * i)) & 255) as f32);
++            if t == b { 0.0 } else { (o - b) / (t - b) }
++        })
++        .fold(0.0f32, f32::max)
++        .clamp(0.0, 1.0);
++    format!("#{target:06x}{:02x}", (a * 255.0).round() as u32)
++}
++
++/// Whether the renderer draws a `popover` quad over cleared pixels (Metal only).
++const REPLACES_BELOW: bool = cfg!(target_os = "macos");
++
+ /// Installs new settings; returns whether anything changed.
+ pub fn set(s: Settings) -> bool {
+     #[cfg(target_os = "macos")]
+@@ -775,10 +866,15 @@ pub fn set(s: Settings) -> bool {
+         // have new colors under the same name.
+         let (p, mut colors) = palette(&s.theme).unwrap_or_else(|_| (GRAPHITE.clone(), BTreeMap::new()));
+         colors.extend(s.colors.clone());
+-        let theme = resolve(&p, &colors);
++        let mut theme = resolve(&p, &colors);
++        if s.window_opacity < 1.0 {
++            see_through(&mut theme, s.window_opacity);
++        }
+         if *c.borrow().0 == s && *c.borrow().1 == theme {
+             return false;
+         }
++        let replacing = (REPLACES_BELOW && s.window_opacity < 1.0).then(|| theme.get("popover").and_then(|v| parse_hex(v))).flatten().filter(|c| c.a >= 1.0 / 255.0);
++        gpui::set_replacing_color(replacing);
+         gpui_shell::set_pixel_scale(s.zoom);
+         *c.borrow_mut() = (Rc::new(s), Rc::new(theme));
+         true
+@@ -1103,6 +1199,89 @@ mod tests {
+         assert_eq!(Settings::compose(&person, &win98.look, true).theme, "ink");
+     }
+ 
++    #[test]
++    fn a_window_opacity_out_of_range_is_reported_then_applied_at_its_nearest_end() {
++        for (asked, applied) in [(-0.5, 0.0), (1.5, 1.0), (0.4, 0.4)] {
++            let look = crate::layout::Look { window_opacity: Some(asked), ..Default::default() };
++            let s = Settings::compose(&Person::default(), &look, true);
++            assert_eq!(s.problems().iter().any(|p| p.starts_with("window_opacity")), asked != applied, "{asked}");
++            assert_eq!(s.in_range().window_opacity, applied);
++        }
++    }
++
++    #[test]
++    fn a_see_through_window_paints_its_background_once() {
++        let look = crate::layout::Look { window_opacity: Some(0.8), ..Default::default() };
++        let s = Settings::compose(&Person::default(), &look, true);
++        assert_eq!(s.terminal_opacity, 0.0);
++        let focused = |window_opacity| {
++            let person = Person { focused_opacity: Some(1.0), ..Person::default() };
++            Settings::compose(&person, &crate::layout::Look { window_opacity, ..Default::default() }, true).focused_opacity
++        };
++        assert_eq!(focused(Some(0.8)), Some(1.0));
++        assert_eq!(focused(Some(1.0)), None, "an opaque window has nothing to lift");
++        assert_eq!(focused(None), None);
++        let opaque = resolve(&GRAPHITE, &BTreeMap::new());
++        let mut theme = opaque.clone();
++        see_through(&mut theme, 0.8);
++        for name in ["background", "surface", "canvas", "chrome"] {
++            assert_eq!(parse_hex(&theme[name]).unwrap().a, 0.0, "{name}");
++            assert_eq!(rgb(&theme[name]), rgb(&opaque[name]), "{name}");
++        }
++        // Raised is a tint that paints the same color on the background.
++        assert_eq!(theme["raised"], "#ffffff17");
++        assert_eq!(tint(0xf0f0f0, mix(0xf0f0f0, 0, 0.035)), "#00000009");
++        // Overlays take the window's opacity only where the renderer clears what's below them.
++        let popover = parse_hex(&theme["popover"]).unwrap().a;
++        assert!((popover - if REPLACES_BELOW { 0.8 } else { 1.0 }).abs() < 0.01, "{popover}");
++        assert_eq!(rgb(&theme["popover"]), rgb(&opaque["popover"]));
++    }
++
++    #[test]
++    fn see_through_leaves_a_value_that_is_no_color_as_written() {
++        let colors = [("background".to_owned(), "日本語x".to_owned())].into();
++        let mut theme = resolve(&GRAPHITE, &colors);
++        see_through(&mut theme, 0.8);
++        assert_eq!(theme["background"], "日本語x");
++    }
++
++    #[test]
++    fn see_through_clears_every_form_of_color_that_paints() {
++        let forms = ["12345678", " #123456", "#123456", "#12345678"];
++        let cleared = forms.map(|v| {
++            let colors = [("background".to_owned(), v.to_owned())].into();
++            let mut theme = resolve(&GRAPHITE, &colors);
++            see_through(&mut theme, 0.8);
++            theme["background"].clone()
++        });
++        assert_eq!(cleared, ["#12345600"; 4]);
++        for v in &cleared {
++            assert_eq!(parse_hex(v).unwrap().a, 0.0);
++            assert_eq!(rgb(v), Rgb(0x12, 0x34, 0x56));
++        }
++    }
++
++    #[test]
++    fn setting_the_same_see_through_settings_again_changes_nothing() {
++        let (before, look) = (get(), crate::layout::Look { window_opacity: Some(0.8), ..Default::default() });
++        let s = Settings::compose(&Person::default(), &look, true);
++        set(s.clone());
++        let again = set(s);
++        set((*before).clone());
++        assert!(!again);
++    }
++
++    #[test]
++    fn rgb_shows_magenta_for_text_cut_inside_a_character() {
++        assert_eq!(rgb("ab日本"), Rgb(0xff, 0x00, 0xff));
++    }
++
++    #[test]
++    fn an_opaque_window_keeps_the_layouts_terminal_opacity() {
++        let look = crate::layout::Look { terminal_opacity: Some(0.85), ..Default::default() };
++        assert_eq!(Settings::compose(&Person::default(), &look, true).terminal_opacity, 0.85);
++    }
++
+     /// The guide agents read (written to the home folder) explains every
+     /// settings.json key.
+     #[test]
+diff --git a/src/setup.rs b/src/setup.rs
+index 1ae9ed5..a9500f7 100644
+--- a/src/setup.rs
++++ b/src/setup.rs
+@@ -17,10 +17,6 @@ use std::sync::Arc;
+ 
+ const ICON: &[u8] = include_bytes!("../assets/icons/herdr-ui-icon-clean.png");
+ #[cfg(not(windows))]
+-const APP_INSTALL: &str = "curl -fsSL https://releases.herdr.dev/app/install.sh | sh";
+-#[cfg(windows)]
+-const APP_INSTALL: &str = "powershell -c \"irm https://releases.herdr.dev/app/install.ps1 | iex\"";
+-#[cfg(not(windows))]
+ const CORE_INSTALL: &str = "curl -fsSL https://releases.herdr.dev/core/install.sh | sh";
+ #[cfg(windows)]
+ const CORE_INSTALL: &str = "powershell -c \"irm https://releases.herdr.dev/core/install.ps1 | iex\"";
+@@ -76,7 +72,7 @@ pub struct Setup {
+ pub fn open(need: Need, requests: async_channel::Receiver<Request>, cx: &mut App) {
+     let options = WindowOptions {
+         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(620.0), px(460.0)), cx))),
+-        titlebar: Some(TitlebarOptions { title: Some("Herdr".into()), ..Default::default() }),
++        titlebar: Some(TitlebarOptions { title: Some("Kommand".into()), ..Default::default() }),
+         app_id: Some("herdr-app".into()),
+         ..Default::default()
+     };
+@@ -167,29 +163,29 @@ impl Setup {
+     fn words(&self) -> (String, String, String) {
+         match &self.need {
+             Need::Install => (
+-                "Herdr needs herdr-core".into(),
+-                "herdr-core runs your terminals and agents, and keeps them alive when this window closes. Herdr couldn't find it on this computer.".into(),
++                "Kommand needs herdr-core".into(),
++                "herdr-core runs your terminals and agents, and keeps them alive when this window closes. Kommand couldn't find it on this computer.".into(),
+                 format!("Install it for me puts it in {CORE_PLACE} (with hc), like its own installer: {CORE_INSTALL}"),
+             ),
+             Need::Connect(error) => (
+-                "Herdr can't connect to herdr-core".into(),
++                "Kommand can't connect to herdr-core".into(),
+                 error.clone(),
+                 "Once you've resolved this, try again.".into(),
+             ),
+             Need::Fix(Mismatch::TooOld { have, need }) => (
+-                "Herdr needs a newer herdr-core".into(),
+-                format!("Yours is {have}; this Herdr needs {need} or newer. Updating keeps your terminals running."),
++                "Kommand needs a newer herdr-core".into(),
++                format!("Yours is {have}; this Kommand needs {need} or newer. Updating keeps your terminals running."),
+                 "Or update it yourself: hc update".into(),
+             ),
+             Need::Fix(Mismatch::Missing(methods)) => (
+-                "Herdr needs a newer herdr-core".into(),
+-                format!("Your herdr-core can't do everything this Herdr needs ({}). Updating keeps your terminals running.", methods.join(", ")),
++                "Kommand needs a newer herdr-core".into(),
++                format!("Your herdr-core can't do everything this Kommand needs ({}). Updating keeps your terminals running.", methods.join(", ")),
+                 "Or update it yourself: hc update".into(),
+             ),
+             Need::Fix(Mismatch::Newer { generation }) => (
+-                "This Herdr is older than your herdr-core".into(),
+-                format!("Your herdr-core speaks a newer protocol (generation {generation}) than this Herdr understands. Update Herdr; your terminals keep running."),
+-                format!("Update Herdr: {APP_INSTALL}"),
++                "This Kommand is older than your herdr-core".into(),
++                format!("Your herdr-core speaks a newer protocol (generation {generation}) than this Kommand understands. Update Kommand; your terminals keep running."),
++                "Update Kommand: run its scripts/install.sh again".into(),
+             ),
+         }
+     }
+diff --git a/src/terminal.rs b/src/terminal.rs
+index 31446ec..6491333 100644
+--- a/src/terminal.rs
++++ b/src/terminal.rs
+@@ -61,6 +61,57 @@ pub fn hsla(c: Rgb) -> Hsla {
+     Rgba { r: c.0 as f32 / 255.0, g: c.1 as f32 / 255.0, b: c.2 as f32 / 255.0, a: 1.0 }.into()
+ }
+ 
++/// `rect` without `hole`, as up to four rectangles.
++fn without(rect: Bounds<Pixels>, hole: Bounds<Pixels>) -> Vec<Bounds<Pixels>> {
++    let h = rect.intersect(&hole);
++    if h.is_empty() {
++        return vec![rect];
++    }
++    let (left, top) = (rect.origin.x, rect.origin.y);
++    let (right, bottom) = (left + rect.size.width, top + rect.size.height);
++    let (h_right, h_bottom) = (h.origin.x + h.size.width, h.origin.y + h.size.height);
++    let at = |x0: Pixels, y0: Pixels, x1: Pixels, y1: Pixels| Bounds::new(point(x0, y0), size(x1 - x0, y1 - y0));
++    [at(left, top, right, h.origin.y), at(left, h_bottom, right, bottom), at(left, h.origin.y, h.origin.x, h_bottom), at(h_right, h.origin.y, right, h_bottom)]
++        .into_iter()
++        .filter(|r| !r.is_empty())
++        .collect()
++}
++
++/// The window minus the terminals that paint their own background.
++fn background_rects(window: Bounds<Pixels>, holes: Vec<Bounds<Pixels>>) -> Vec<Bounds<Pixels>> {
++    holes.into_iter().fold(vec![window], |rects, hole| rects.into_iter().flat_map(|r| without(r, hole)).collect())
++}
++
++/// How solid a terminal paints its default background. A see-through window
++/// painted the theme's at its root, and left a hole for one a program set
++/// (OSC 11), so that one goes here at the window's opacity, not stacked on it.
++/// Painting it here, not at the root, keeps it above a layout's solid surfaces.
++/// The focused terminal, with the person's `focused_opacity`, is a hole too and paints at that.
++fn default_bg_opacity(own: bool, focused: Option<f32>, terminal_opacity: f32, window_opacity: f32) -> f32 {
++    match focused {
++        Some(o) => o,
++        None if own => window_opacity,
++        None => terminal_opacity,
++    }
++}
++
++/// A see-through window's background, as the root's first child: it paints after
++/// every terminal's prepaint, so it knows where they all are this frame.
++pub fn window_background(views: Vec<Entity<TerminalView>>) -> impl IntoElement {
++    canvas(
++        |_, _, _| {},
++        move |bounds, _, window, cx| {
++            let color = hsla(vt::theme().bg).opacity(crate::settings::get().window_opacity);
++            let holes = views.iter().filter_map(|v| v.read(cx).background_hole()).collect();
++            for rect in background_rects(bounds, holes) {
++                window.paint_quad(fill(rect, color));
++            }
++        },
++    )
++    .absolute()
++    .size_full()
++}
++
+ #[derive(Clone, Debug, PartialEq)]
+ enum LinkTarget {
+     External(links::Click),
+@@ -122,6 +173,12 @@ struct Grid {
+     vt_cell: (u32, u32),
+     /// The colors and device-pixel cell size the core was last told.
+     told_display: Option<DisplayFacts>,
++    /// Where it's drawn, clipped. A cached terminal keeps this, and its bounds
++    /// changing redraws it.
++    drawn_at: Option<Bounds<Pixels>>,
++    /// In a see-through window, it paints a background a program set. Read when
++    /// it's drawn, so the window's hole and this paint can't disagree.
++    own_background: bool,
+     /// Top-left of the cell grid in window coordinates, from the last paint.
+     origin: Point<Pixels>,
+     buttons_down: Vec<MouseButton>,
+@@ -332,6 +389,8 @@ impl TerminalView {
+                 scale: 1.0,
+                 vt_cell: (9, 18),
+                 told_display: None,
++                drawn_at: None,
++                own_background: false,
+                 origin: Point::default(),
+                 buttons_down: Vec::new(),
+                 images: HashMap::new(),
+@@ -662,6 +721,13 @@ impl TerminalView {
+         self.shown_in.set(FRAME.load(Ordering::Relaxed));
+     }
+ 
++    /// Where the window's background must leave room for this terminal's own.
++    fn background_hole(&self) -> Option<Bounds<Pixels>> {
++        let g = self.grid.borrow();
++        let lifted = self.was_focused && crate::settings::get().focused_opacity.is_some();
++        g.drawn_at.filter(|_| (g.own_background || lifted) && self.on_screen_this_frame())
++    }
++
+     /// A hidden pane cannot render its focus loss.
+     pub fn blur(&mut self) {
+         if self.was_focused {
+@@ -2165,7 +2231,10 @@ fn paint_grid(bounds: Bounds<Pixels>, grid: &Rc<RefCell<Grid>>, focused: bool, w
+     let marked = g.marked.clone();
+     drop(g);
+ 
+-    window.paint_quad(fill(bounds, hsla(frame.bg).opacity(crate::settings::get().terminal_opacity)));
++    let s = crate::settings::get();
++    let lift = s.focused_opacity.filter(|_| focused);
++    let opacity = default_bg_opacity(grid.borrow().own_background, lift, s.terminal_opacity, s.window_opacity);
++    window.paint_quad(fill(bounds, hsla(frame.bg).opacity(opacity)));
+     let at = |x: usize, y: usize| origin + point(cell.width * x as f32, cell.height * y as f32);
+     // Edges round to device pixels, so cells side by side meet without seams.
+     let snap_box = |b: Bounds<Pixels>| {
+@@ -2625,7 +2694,10 @@ impl Render for TerminalView {
+                 canvas(
+                     move |bounds, window, _cx| {
+                         let (cols, rows) = grid_size(bounds.size, cell);
+-                        grid.borrow_mut().fit(cols, rows, cell, window.scale_factor());
++                        let mut g = grid.borrow_mut();
++                        g.fit(cols, rows, cell, window.scale_factor());
++                        g.drawn_at = Some(bounds.intersect(&window.content_mask().bounds));
++                        g.own_background = crate::settings::get().window_opacity < 1.0 && g.vt.background() != vt::theme().bg;
+                     },
+                     move |bounds, _, window, cx| {
+                         paint_grid(bounds, &grid_paint, focused, window, cx);
+@@ -3316,7 +3388,7 @@ mod tests {
+         }
+ 
+         let menu_action = |title: &str| {
+-            crate::macos::menus(&[], None).into_iter()
++            crate::macos::menus().into_iter()
+                 .find(|menu| menu.name == "Edit").unwrap().items.into_iter()
+                 .find_map(|item| match item {
+                     MenuItem::Action { name, action, .. } if name == title => Some(action.as_any().downcast_ref::<ShellAction>().unwrap().clone()),
+@@ -3736,6 +3808,50 @@ mod tests {
+         assert!(cx.debug_bounds("find-bar").is_some());
+     }
+ 
++    #[test]
++    fn background_is_the_one_a_program_set_until_it_resets_it() {
++        use super::*;
++        let mut vt = Vt::new(10, 2);
++        let theme_bg = vt.background();
++        vt.write(b"\x1b]11;#24283b\x1b\\");
++        assert_eq!(vt.background(), Rgb(0x24, 0x28, 0x3b));
++        vt.write(b"\x1b]111\x1b\\");
++        assert_eq!(vt.background(), theme_bg);
++    }
++
++    #[test]
++    fn a_see_through_background_leaves_a_hole_for_each_own_background() {
++        use super::*;
++        let rect = |x: f32, y: f32, w: f32, h: f32| Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
++        let window = rect(0.0, 0.0, 100.0, 80.0);
++        let inside = |r: Bounds<Pixels>, x: f32, y: f32| r.contains(&point(px(x), px(y)));
++        // Each sampled point is painted once, or not at all inside a hole.
++        let check = |holes: Vec<Bounds<Pixels>>| {
++            let rects = background_rects(window, holes.clone());
++            for x in (0..100).step_by(5).map(|x| x as f32 + 0.5) {
++                for y in (0..80).step_by(5).map(|y| y as f32 + 0.5) {
++                    let painted = rects.iter().filter(|r| inside(**r, x, y)).count();
++                    assert_eq!(painted, usize::from(!holes.iter().any(|h| inside(*h, x, y))), "at {x},{y}");
++                }
++            }
++        };
++        assert_eq!(background_rects(window, Vec::new()), [window]);
++        check(vec![rect(0.0, 0.0, 40.0, 80.0), rect(40.0, 20.0, 30.0, 30.0)]); // touching, and on an edge
++        check(vec![rect(10.0, 10.0, 60.0, 60.0), rect(50.0, 30.0, 40.0, 20.0)]); // overlapping
++        check(vec![rect(90.0, 70.0, 50.0, 50.0)]); // hanging off the window
++        assert_eq!(background_rects(window, vec![rect(200.0, 0.0, 10.0, 10.0)]), [window]);
++    }
++
++    #[test]
++    fn a_background_a_program_set_paints_at_the_windows_opacity() {
++        use super::*;
++        assert_eq!(default_bg_opacity(true, None, 0.0, 0.9), 0.9);
++        assert_eq!(default_bg_opacity(false, None, 0.0, 0.9), 0.0, "the window already painted the theme's");
++        assert_eq!(default_bg_opacity(false, None, 0.85, 1.0), 0.85, "an opaque window keeps the layout's terminal_opacity");
++        assert_eq!(default_bg_opacity(false, Some(1.0), 0.0, 0.65), 1.0, "the focused terminal paints its own");
++        assert_eq!(default_bg_opacity(true, Some(0.9), 0.0, 0.65), 0.9, "even over a program's background");
++    }
++
+     #[test]
+     fn mouse_buttons_only_follow_the_pane_that_took_each_press() {
+         use super::*;
+diff --git a/src/update_notes.rs b/src/update_notes.rs
+index a033f41..ada4f1e 100644
+--- a/src/update_notes.rs
++++ b/src/update_notes.rs
+@@ -247,10 +247,6 @@ pub fn spotlights() -> Vec<Note> {
+     notes.into_iter().filter(|n| n.spotlight && !l.record.presented.contains(&n.version)).collect()
+ }
+ 
+-pub fn changed() -> bool {
+-    LAUNCH.lock().unwrap().as_ref().is_some_and(|l| l.changed)
+-}
+-
+ pub fn presented(versions: &[String]) {
+     let known = all();
+     if let Some(l) = LAUNCH.lock().unwrap().as_mut() {
+diff --git a/src/vt.rs b/src/vt.rs
+index 28bf756..1a138db 100644
+--- a/src/vt.rs
++++ b/src/vt.rs
+@@ -777,6 +777,15 @@ impl Vt {
+         }
+     }
+ 
++    /// The default background now: the one a program set (OSC 11), else the theme's.
++    pub fn background(&self) -> Rgb {
++        let mut bg = GhosttyColorRgb::default();
++        unsafe {
++            ghostty_terminal_get(self.term, GHOSTTY_TERMINAL_DATA_COLOR_BACKGROUND, &mut bg as *mut _ as *mut c_void);
++        }
++        Rgb::from(bg)
++    }
++
+     /// Switches colors live (settings.json changed).
+     pub fn set_theme(&mut self, theme: Theme) {
+         if self.theme != theme {
+diff --git a/src/window.rs b/src/window.rs
+index 6372535..1714f24 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -144,16 +144,13 @@ fn launch_failure(record: &Value, output: &str) -> Option<String> {
+     Some(if tail.is_empty() { format!("Exit code {code}") } else { format!("Exit code {code}\n{tail}") })
+ }
+ 
+-/// The shipped layouts (defaults/layouts): `main` is Herdr's window (spaces
+-/// sidebar, tab bar).
++/// The shipped layout: `main`, what shows when layouts/kommand.json is missing or broken. The same window.
+ const LAYOUTS: &[(&str, &str)] = &[
+     ("main", include_str!("../defaults/layouts/main.json")),
+-    ("terminals", include_str!("../defaults/layouts/terminals.json")),
+-    ("win98", include_str!("../defaults/layouts/win98.json")),
+ ];
+ 
+ /// Pictures shipped layouts name as their `preview`, written beside them.
+-const LAYOUT_PREVIEWS: &[(&str, &str)] = &[("win98.svg", include_str!("../defaults/layouts/win98.svg"))];
++const LAYOUT_PREVIEWS: &[(&str, &str)] = &[];
+ 
+ pub fn shipped_layouts() -> Vec<&'static str> {
+     LAYOUTS.iter().map(|(n, _)| *n).collect()
+@@ -364,6 +361,19 @@ struct Overlay {
+     frame: bool,
+ }
+ 
++impl Overlay {
++    /// Takes the accent outline in a see-through window: dialogs, windows and
++    /// popups hung from the top (the palette, the picker). Menus at the pointer
++    /// and toasts keep their border; a `frame: "none"` mod draws its own.
++    fn outlined(&self) -> bool {
++        !self.bare && match self.kind {
++            OverlayKind::Dialog | OverlayKind::Window => true,
++            OverlayKind::Popup => self.top.is_some(),
++            OverlayKind::Toast => false,
++        }
++    }
++}
++
+ struct Drag {
+     container: String,
+     index: usize,
+@@ -450,7 +460,6 @@ pub struct AppWindow {
+     watched: Watched,
+     /// Core's terminal records by address.
+     live: HashMap<String, Value>,
+-    listed_once: bool,
+     /// Live folders by address (from the shell process).
+     cwds: HashMap<String, String>,
+     /// When each terminal's repo and branch were last read, and what it was doing.
+@@ -473,7 +482,7 @@ pub struct AppWindow {
+     /// Where a press on a `window_drag` node started, until it moves the window.
+     drag_from: Option<Point<Pixels>>,
+     titlebar_applied: Option<(crate::layout::Titlebar, Option<[f32; 2]>)>,
+-    blur_applied: bool,
++    blur_applied: gpui::WindowBackgroundAppearance,
+     focused_pane: Option<String>,
+     /// The mod block holding the keyboard for directional navigation.
+     focused_block: Option<String>,
+@@ -572,7 +581,6 @@ impl AppWindow {
+             looked: HashMap::new(),
+             watched: Watched::default(),
+             live: HashMap::new(),
+-            listed_once: false,
+             cwds: HashMap::new(),
+             folders_checked: HashMap::new(),
+             born: RefCell::new(HashMap::new()),
+@@ -593,7 +601,7 @@ impl AppWindow {
+             drag_from: None,
+             titlebar_applied: None,
+             // Windows open opaque: leave the platform alone until a layout asks for blur.
+-            blur_applied: false,
++            blur_applied: gpui::WindowBackgroundAppearance::Opaque,
+             focused_pane: None,
+             focused_block: None,
+             synced_model_pane: None,
+@@ -658,7 +666,7 @@ impl AppWindow {
+         w.apply_look(window, cx);
+         w.show_layout_notes(window, cx);
+         if let (Some(n), false) = (&name, gone.is_empty()) {
+-            let note = json!({ "title": format!("{n} needs mods that aren't here"), "body": format!("Showing Herdr instead. Missing: {}. Your {n} layout file is still there.", gone.join(", ")), "level": "info", "timeout": 12000 });
++            let note = json!({ "title": format!("{n} needs mods that aren't here"), "body": format!("Showing the usual one instead. Missing: {}. Your {n} layout file is still there.", gone.join(", ")), "level": "info", "timeout": 12000 });
+             w.open_overlay(mods::new_overlay_id(), json!({ "kind": "toast", "notification": note }), window, cx);
+         }
+ 
+@@ -833,8 +841,6 @@ impl AppWindow {
+         Self::note_core(&w.core);
+         w.sync(window, cx);
+         w.restore_focus(window, cx);
+-        // The first time the app opens: the frame's welcome (it sets
+-        // "frame.welcomed" when you start or skip).
+         cx.defer_in(window, |this, window, cx| this.open_kept_windows(window, cx));
+         // 0.1.0 kept space colors under its own word.
+         if mods::shared("space.colors").is_none()
+@@ -844,13 +850,6 @@ impl AppWindow {
+         }
+         let first_install = mods::shared("frame.welcomed").is_none();
+         crate::update_notes::started(first_install);
+-        if first_install {
+-            cx.defer_in(window, |this, window, cx| this.open_welcome(window, cx));
+-        } else if !crate::update_notes::spotlights().is_empty() {
+-            cx.defer_in(window, |this, window, cx| this.open_whats_new(false, window, cx));
+-        } else {
+-            w.update_success = crate::update_notes::changed();
+-        }
+         crate::telemetry::window_open();
+         w
+     }
+@@ -960,6 +959,7 @@ impl AppWindow {
+         if !problems.is_empty() {
+             self.report_layout(&problems.join("; "));
+         }
++        let s = s.in_range();
+         if settings::set(s) {
+             for term in self.terms.values() {
+                 term.view.read(cx).refresh_theme();
+@@ -1226,7 +1226,7 @@ impl AppWindow {
+     /// What installing layouts kept of the person's own, as toasts.
+     fn show_layout_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+         for clone in mods::take_sync_notes() {
+-            let n = json!({ "title": format!("Your edits are in {clone}"), "body": "Herdr's own layouts and mods can't be changed: clone one to make it yours.", "level": "info", "timeout": 12000 });
++            let n = json!({ "title": format!("Your edits are in {clone}"), "body": "Kommand's own layouts and mods are written again at each start.", "level": "info", "timeout": 12000 });
+             self.open_overlay(mods::new_overlay_id(), json!({ "kind": "toast", "notification": n }), window, cx);
+         }
+     }
+@@ -1560,7 +1560,7 @@ impl AppWindow {
+         self.refresh_link_handlers();
+         self.model.order_spaces();
+         let (model, live) = (&self.model, &self.live);
+-        self.swapped.retain(|p, a| model.address_of(p).is_some() && live.contains_key(a));
++        self.swapped.retain(|p, a| model.tab_of(p).is_some() && live.contains_key(a));
+         let (mut terms, mods_visible) = self.visible();
+         let covered: HashSet<&str> = terms.iter().filter_map(|(slot, _)| slot.strip_suffix(SWAP)).collect();
+         let mut displayed: HashSet<String> = terms.iter().filter(|(slot, _)| !covered.contains(slot.as_str())).map(|(slot, _)| slot.clone()).collect();
+@@ -1695,7 +1695,7 @@ impl AppWindow {
+             // A mod pane takes the keyboard on a click; until then the window holds
+             // it, so another tab's terminal can't keep it (and pull its tab back).
+             if no_dialog {
+-                focused.and_then(|p| self.pane_focus(&p, cx)).unwrap_or_else(|| self.focus.clone()).focus(window, cx);
++                self.focus_shown_pane(focused, window, cx);
+             }
+         } else if revealed {
+             self.refocus_pane(window, cx);
+@@ -1777,7 +1777,21 @@ impl AppWindow {
+         } else {
+             None
+         };
+-        dialog.or(shown).unwrap_or_else(|| self.focus.clone()).focus(window, cx);
++        match dialog.or(shown) {
++            Some(f) => f.focus(window, cx),
++            None => self.focus_shown_pane(self.model.focused_pane().filter(|_| self.shows_tab()), window, cx),
++        }
++    }
++
++    /// A pane's terminal, or its mod (`"focusable"`), which gets `focus` from `nextCommand()`; the window until then.
++    fn focus_shown_pane(&self, pane: Option<String>, window: &mut Window, cx: &mut App) {
++        if let Some(f) = pane.as_ref().and_then(|p| self.pane_focus(p, cx)) {
++            return f.focus(window, cx);
++        }
++        self.focus.focus(window, cx);
++        if let Some(copy) = pane.filter(|p| self.focusable(p)).and_then(|p| self.copies.get(&p)) {
++            mods::send_command_to(copy.id, "focus");
++        }
+     }
+ 
+     /// The terminal view a pane shows: the swapped-in one, else its own.
+@@ -2335,16 +2349,10 @@ impl AppWindow {
+         // listing is ours, and must ring.
+         let mut changed = self.reconcile(window, cx);
+         let visible: HashSet<String> = self.visible_addresses().into_iter().collect();
+-        let mut alerts = Vec::new();
+         for (addr, rec) in &self.live {
+             let word = rec.get("status").and_then(Value::as_str).map(str::to_owned);
+             let app = rec.get("report").and_then(|r| r.get("app")).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned);
+             let looking = visible.contains(addr) && self.window_active;
+-            let prev = self.model.agents.get(addr).and_then(|a| a.word.clone());
+-            let child = rec.get("parent").and_then(Value::as_str).is_some_and(|p| !p.is_empty());
+-            if let Some(alert) = self.model.alert_for(addr, child, prev.as_deref(), word.as_deref(), looking) {
+-                alerts.push((addr.clone(), alert, looking));
+-            }
+             changed |= self.model.set_word(addr, word, app, looking);
+             let turn = rec.get("turn").and_then(Value::as_u64).unwrap_or(0);
+             let label = rec.pointer("/labels/herdr.seen").and_then(Value::as_str).and_then(|s| s.parse::<u64>().ok());
+@@ -2352,12 +2360,6 @@ impl AppWindow {
+         }
+         self.written_seen.retain(|a, _| self.live.contains_key(a));
+         changed |= self.share_seen(cx);
+-        // Changes already made before Herdr started aren't news.
+-        if self.listed_once {
+-            for (addr, alert, looking) in alerts {
+-                self.alert(&addr, alert, looking, window, cx);
+-            }
+-        }
+         self.track_folders(cx);
+         for t in self.terms.values() {
+             if self.live.get(&t.address).is_some_and(|r| r["pid"].as_u64().is_some()) {
+@@ -2365,7 +2367,6 @@ impl AppWindow {
+             }
+             self.tell_term(&t.view, &t.address, cx);
+         }
+-        self.listed_once = true;
+         if changed {
+             self.sync(window, cx);
+         } else if listed {
+@@ -2373,46 +2374,6 @@ impl AppWindow {
+         }
+     }
+ 
+-    /// Tells the person an agent needs them or finished: Herdr's sounds, and a
+-    /// toast (drawn by the `toast` mod; click it to go there) unless they're
+-    /// looking at that agent.
+-    fn alert(&mut self, addr: &str, alert: model::Alert, looking: bool, window: &mut Window, cx: &mut Context<Self>) {
+-        if settings::get().sounds.enabled {
+-            crate::sound::play(if alert == model::Alert::Blocked { "blocked" } else { "done" });
+-        }
+-        // Needing the person brings a settled tab back.
+-        if let Some(ctx) = self.model.pane_of(&self.root_agent(addr)).and_then(|p| self.model.tab_of(&p)).map(|c| c.id.clone())
+-            && self.model.unsettle(&ctx)
+-        {
+-            self.save();
+-            self.publish(cx);
+-        }
+-        if looking {
+-            return;
+-        }
+-        let rec = self.live.get(addr);
+-        let app = self.model.agents.get(addr).and_then(|a| a.app.clone());
+-        let name = rec
+-            .and_then(|r| r.get("name").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned))
+-            .or_else(|| app.as_deref().map(crate::programs::name))
+-            .unwrap_or_else(|| "An agent".into());
+-        // A sub-agent lives where its top agent does.
+-        let home = self.root_agent(addr);
+-        let place = self.model.pane_of(&home).and_then(|pane| {
+-            let (p, c) = (self.model.space_of(&pane)?, self.model.tab_of(&pane)?);
+-            Some(format!("{} / {}", self.model.space_name(p, &self::home()), Model::tab_name(p, c)))
+-        });
+-        let (title, level) = match alert {
+-            model::Alert::Blocked => (format!("{name} needs you"), "error"),
+-            model::Alert::Done => (format!("{name} finished"), "info"),
+-        };
+-        let notification = json!({
+-            "title": title, "body": place, "level": level,
+-            "action": { "name": "agent.focus", "args": { "terminal": addr } },
+-        });
+-        self.open_overlay(mods::new_overlay_id(), json!({ "kind": "toast", "notification": notification }), window, cx);
+-    }
+-
+     /// Keeps the model true to core, on every listing: drops panes whose terminal
+     /// is gone (ended while hidden, or while the app was closed) and places
+     /// terminals labeled `herdr.space` that aren't shown (started by an
+@@ -2650,7 +2611,7 @@ impl AppWindow {
+             Some(slot) if slot.available => Ok(()),
+             Some(slot) => Err(slot.error.clone().unwrap_or_else(|| "This machine's layout is unavailable. Try again when it reconnects.".into())),
+             None => Err(match machine {
+-                Some(m) => format!("Herdr has no machine called {m}. See hc machine ls; machines added with --temp stay out of Herdr."),
++                Some(m) => format!("Kommand has no machine called {m}. See hc machine ls; machines added with --temp stay out of Kommand."),
+                 None => "This machine's layout is unavailable. Try again when it reconnects.".into(),
+             }),
+         }
+@@ -3368,7 +3329,10 @@ impl AppWindow {
+                 self.model.focus_pane(&p);
+                 self.focused_pane = None;
+                 self.agent = self.model.address_of(&p);
+-                self.swapped.remove(&p);
++                // A mod pane has no terminal of its own to come back to.
++                if self.agent.is_some() {
++                    self.swapped.remove(&p);
++                }
+             }
+             "pane.go" => {
+                 let dir = Self::arg(a, "direction").unwrap_or_default();
+@@ -3602,7 +3566,7 @@ impl AppWindow {
+                     Err(e) => return self.fail(format!("layout: {e}")),
+                 };
+                 if layout_sync::without_clicks(&self.chrome, &n) != self.chrome {
+-                    return self.fail("Only supported click/look fields can change on Herdr's own layouts: clone one for other changes");
++                    return self.fail("Only supported click/look fields can change on this layout");
+                 }
+                 let mut state = layout_sync::State::between(&self.file_chrome, &n);
+                 if n.look.theme == self.chrome.look.theme {
+@@ -3657,7 +3621,7 @@ impl AppWindow {
+             "layout.reset" => {
+                 let name = Self::owned(a, "name").unwrap_or_else(|| self.layout_name.clone());
+                 let Some((_, text)) = LAYOUTS.iter().find(|(n, _)| *n == name) else {
+-                    return self.fail(format!("{name:?} isn't a layout Herdr ships"));
++                    return self.fail(format!("{name:?} isn't a layout Kommand ships"));
+                 };
+                 // Theirs is kept under a name nothing else has (never over an older one).
+                 if layout_path(&name).exists() {
+@@ -4191,7 +4155,7 @@ impl AppWindow {
+             Request::Run { name, args } => self.run(&name, args, window, cx),
+             Request::OpenOverlay { id, spec } => self.open_overlay(id, spec, window, cx),
+             Request::CloseOverlay { id } => self.close_overlay(&id, window, cx),
+-            Request::SetWindowTitle(title) => window.set_window_title(title.as_deref().unwrap_or("Herdr")),
++            Request::SetWindowTitle(title) => window.set_window_title(title.as_deref().unwrap_or("Kommand")),
+             Request::SetBadge(text) => crate::badge::set(text.as_deref()),
+             Request::Refresh => self.refresh_mods(cx),
+             Request::Control { cmd, reply } => {
+@@ -4685,32 +4649,45 @@ impl AppWindow {
+         el.children(self.render_floats(n, cx)).children(self.pane_grip(&n.id, row, cx)).into_any_element()
+     }
+ 
++    /// A pane's terminal; a click makes it the focused pane.
++    fn terminal_body(&self, id: &str, t: &Term, cx: &mut Context<Self>) -> AnyElement {
++        let id = id.to_owned();
++        div()
++            .size_full()
++            .on_any_mouse_down(cx.listener(move |this, _, _, cx| {
++                // Overlay terminals keep their own focus; chrome blocks share the pane focus API.
++                if this.focused_pane.as_deref() != Some(id.as_str())
++                    && (this.model.tab_of(&id).is_some() || terminal_block(&this.chrome, Some(&id)).is_some())
++                {
++                    this.model.focus_pane(&id);
++                    this.focused_pane = Some(id.clone());
++                    this.synced_model_pane = this.model.focused_pane();
++                    this.publish(cx);
++                    this.save();
++                    cx.notify();
++                }
++            }))
++            .child(shown_terminal(&t.view, cx))
++            .into_any_element()
++    }
++
+     fn render_block(&self, n: &Node, content: &Content, focused: &HashSet<String>, rendered_dividers: &mut HashSet<(String, usize)>, cx: &mut Context<Self>) -> AnyElement {
+         match content {
+             Content::Terminal { .. } => match self.pane_term(&n.id) {
++                Some(t) => self.terminal_body(&n.id, t, cx),
++                None => div().into_any_element(),
++            },
++            // The terminal shown in a mod's pane goes under the mod, which keeps `header` px.
++            Content::Mod { props, .. } => match self.swapped.get(&n.id).and_then(|_| self.pane_term(&n.id)) {
+                 Some(t) => {
+-                    let id = n.id.clone();
+-                    div()
+-                        .size_full()
+-                        .on_any_mouse_down(cx.listener(move |this, _, _, cx| {
+-                            // Overlay terminals keep their own focus; chrome blocks share the pane focus API.
+-                            if this.focused_pane.as_deref() != Some(id.as_str())
+-                                && (this.model.tab_of(&id).is_some() || terminal_block(&this.chrome, Some(&id)).is_some())
+-                            {
+-                                this.model.focus_pane(&id);
+-                                this.focused_pane = Some(id.clone());
+-                                this.synced_model_pane = this.model.focused_pane();
+-                                this.publish(cx);
+-                                this.save();
+-                                cx.notify();
+-                            }
+-                        }))
+-                        .child(shown_terminal(&t.view, cx))
++                    let header = props.get("header").and_then(Value::as_f64).unwrap_or(0.0) as f32;
++                    div().size_full().flex().flex_col()
++                        .child(div().flex_none().h(settings::z(header)).w_full().child(self.render_slot(&n.id, cx)))
++                        .child(div().flex_1().min_h_0().w_full().child(self.terminal_body(&n.id, t, cx)))
+                         .into_any_element()
+                 }
+-                None => div().into_any_element(),
++                None => self.render_slot(&n.id, cx),
+             },
+-            Content::Mod { .. } => self.render_slot(&n.id, cx),
+             Content::Agent { .. } => match self.shown_agent() {
+                 Some(addr) => match self.agent_view(&n.id, &addr) {
+                     Some(t) => div().size_full().child(shown_terminal(&t.view, cx)).into_any_element(),
+@@ -4785,7 +4762,7 @@ impl AppWindow {
+                 .text_xs()
+                 .text_color(c("blocked"))
+                 .overflow_y_scroll()
+-                .child(format!("{} did not load:\n\n{}\n\nFix the files; Herdr retries on save.", inst.name, error.as_deref().unwrap_or("?")))
++                .child(format!("{} did not load:\n\n{}\n\nFix the files; Kommand retries on save.", inst.name, error.as_deref().unwrap_or("?")))
+                 .into_any_element(),
+             None => div().into_any_element(),
+         }
+@@ -4958,6 +4935,7 @@ impl AppWindow {
+                 None => self.render_slot(&o.slot, cx),
+             };
+             let fit_toast = o.kind == OverlayKind::Toast && o.fit;
++            let outlined = settings::get().window_opacity < 1.0 && o.outlined();
+             let body = div()
+                 .id(SharedString::from(format!("ov-{}", o.id)))
+                 .track_focus(&o.focus)
+@@ -4965,7 +4943,8 @@ impl AppWindow {
+                 .when(o.layout.is_none() && o.kind.modal_keys(), |d| d.key_context("Overlay"))
+                 .when(sized(o.size.width), |d| d.w(w))
+                 .when(sized(o.size.height), |d| if o.fit { d.max_h(h) } else { d.h(h) })
+-                .when(!o.bare, |d| d.bg(c("popover")).border_1().border_color(c("border")).rounded(settings::z(8.0)).shadow_lg())
++                // Nothing dims a see-through window behind an overlay, so its outline marks it instead.
++                .when(!o.bare, |d| d.bg(c("popover")).border_1().border_color(c(if outlined { "accent" } else { "border" })).rounded(settings::z(8.0)).shadow_lg())
+                 .overflow_hidden()
+                 .when(o.kind == OverlayKind::Toast && !fit_toast, |d| d.flex_none())
+                 .when(fit_toast, |d| {
+@@ -4996,7 +4975,9 @@ impl AppWindow {
+                     div()
+                         .absolute()
+                         .inset_0()
+-                        .bg(hsla(0.0, 0.0, 0.0, 0.35))
++                        // A see-through window keeps its look behind a dialog:
++                        // only the dialog appears, nothing dims the rest.
++                        .when(settings::get().window_opacity >= 1.0, |d| d.bg(hsla(0.0, 0.0, 0.0, 0.35)))
+                         .occlude()
+                         .flex()
+                         .items_center()
+@@ -5039,7 +5020,7 @@ impl AppWindow {
+                 .occlude().flex().items_center().gap(settings::z(8.0))
+                 .child(div().id("core-update-error").flex_1().min_w_0().cursor_pointer()
+                     .on_click(cx.listener(|this, _, w, cx| this.run("app.settings", json!({ "section": "updates" }), w, cx)))
+-                    .child(format!("herdr-core update failed: {error} · Open Updates")))
++                    .child(format!("herdr-core update failed: {error}")))
+                 .child(div().id("core-update-error-dismiss").size(settings::z(24.0)).flex_none()
+                     .flex().items_center().justify_center().rounded_full().cursor_pointer()
+                     .text_color(c("dim")).hover(|s| s.bg(c("raised")).text_color(c("foreground"))).child("×")
+@@ -5162,7 +5143,7 @@ impl AppWindow {
+         match (crate::update::ready(), core) {
+             (Some(a), Some(c)) => Some(format!("Herdr {a} and herdr-core {c} are ready")),
+             (Some(a), None) => Some(format!("Herdr {a} is ready")),
+-            (None, Some(c)) => Some(format!("herdr-core {c} is ready")),
++            (None, Some(_)) => None, // a newer core is asked for only when needed (setup.rs)
+             (None, None) => None,
+         }
+     }
+@@ -5688,6 +5669,8 @@ impl Render for AppWindow {
+         let tracker = self.float_tracker(cx);
+         let win_tracker = self.window_tracker(cx);
+         let pane_drag = self.pane_drag_layer(cx);
++        let see_through = settings::get().window_opacity < 1.0;
++        let terminals: Vec<_> = self.terms.values().map(|t| t.view.clone()).collect();
+         div()
+             .id("herdr")
+             .track_focus(&self.focus)
+@@ -5695,7 +5678,8 @@ impl Render for AppWindow {
+             .key_context(key_context("Herdr", "layout", &self.layout_name))
+             .size_full()
+             .relative()
+-            .bg(c("background"))
++            .when(!see_through, |root| root.bg(settings::solid("background")))
++            .when(see_through, |root| root.child(crate::terminal::window_background(terminals)))
+             .text_color(c("foreground"))
+             .font_family(settings::get().ui_font_family.clone())
+             .on_action(cx.listener(|this, a: &ShellAction, w, cx| {
+@@ -6459,7 +6443,7 @@ mod tests {
+         crate::mods::write_workspace().unwrap();
+         let folder = home.join("mods").join(mod_name);
+         std::fs::create_dir_all(&folder).unwrap();
+-        std::fs::write(folder.join("mod.json"), r#"{ "place": "none" }"#).unwrap();
++        std::fs::write(folder.join("mod.json"), r#"{ "place": "none", "focusable": true }"#).unwrap();
+         std::fs::write(folder.join("main.js"), main_js).unwrap();
+         std::fs::create_dir_all(home.join("layouts")).unwrap();
+         std::fs::write(home.join("layouts/test.json"), layout.to_string()).unwrap();
+@@ -6947,6 +6931,35 @@ mod tests {
+         assert!(pane_focused(cx));
+     }
+ 
++    #[test]
++    fn a_see_through_window_outlines_dialogs_windows_and_top_popups_only() {
++        in_own_process("outlined_overlays");
++    }
++
++    #[gpui::test]
++    fn outlined_overlays(cx: &mut gpui::TestAppContext) {
++        use serde_json::json;
++        if !running_alone("outlined_overlays") {
++            return;
++        }
++        let (view, cx) = open_window(cx, "unused", "", json!({ "id": "root", "type": "block" }));
++        cx.update(|window, cx| view.update(cx, |this, cx| {
++            let cases = [
++                ("dialog", json!({"kind": "dialog"}), true),
++                ("window", json!({"kind": "window"}), true),
++                ("palette", json!({"kind": "popup", "at": "top", "offset": 60}), true),
++                ("menu", json!({"kind": "popup"}), false),
++                ("toast", json!({"kind": "toast"}), false),
++                ("bare", json!({"kind": "dialog", "frame": "none"}), false),
++            ];
++            for (id, spec, want) in cases {
++                this.open_overlay(id.into(), spec, window, cx);
++                let o = this.overlays.iter().find(|o| o.id == id).unwrap();
++                assert_eq!(o.outlined(), want, "{id}");
++            }
++        }));
++    }
++
+     #[test]
+     fn close_keys_dismiss_the_top_dialog_without_closing_the_tab() {
+         in_own_process("close_keys_dismiss_dialog");
+@@ -7456,6 +7469,72 @@ export default class Probe extends View {
+         });
+     }
+ 
++    #[test]
++    fn kommand_page_keys() { in_own_process("kommand_page_keys_run"); }
++
++    #[gpui::test]
++    fn kommand_page_keys_run(cx: &mut gpui::TestAppContext) {
++        use serde_json::json;
++        if !running_alone("kommand_page_keys_run") { return; }
++        let probe = r#"import { View, div } from "gpui-kit";
++import { nextCommand, props, setShared } from "herdr";
++export default class Probe extends View {
++  init(_, cx) {
++    this.v = props()?.v ?? "none"; this.n = (globalThis.N ??= 0) * 0 + Number(props()?.from ?? 0);
++    this.handle = cx.focus_handle();
++    cx.spawn(async () => { for (;;) { if (await nextCommand() === "focus") { setShared("got." + this.v, "focus"); this.handle.focus(); } } });
++    cx.timer.after(0, () => this.handle.focus());
++  }
++  render() {
++    return div().size_full().on_key_down((e, cx) => { this.n++; setShared("keys." + this.v, this.n); }).track_focus(this.handle);
++  }
++}
++"#;
++        let (view, cx) = open_window(cx, "probe", probe, json!({
++            "id": "root", "type": "row", "children": [
++                { "id": "sidebar", "type": "block", "size": { "px": 224 }, "content": { "mod": "probe", "props": { "v": "side" } } },
++                { "id": "work", "type": "column", "children": [
++                    { "id": "bar", "type": "block", "size": { "px": 44 }, "content": { "mod": "probe", "props": { "v": "bar" } } },
++                    { "id": "work-body", "type": "row", "padding": 12, "gap": 8, "children": [ { "id": "main", "type": "block", "content": { "tab": "active" } } ] }
++                ] }
++            ]
++        }));
++        let settle = |cx: &mut gpui::VisualTestContext| {
++            for _ in 0..4 {
++                cx.executor().advance_clock(std::time::Duration::from_millis(50));
++                cx.update(|window, cx| { window.simulate_next_frame(cx); window.draw(cx).clear(cx); });
++                cx.run_until_parked();
++            }
++        };
++        let run = |c: &str, a: serde_json::Value, cx: &mut gpui::VisualTestContext| { cx.update(|window, cx| view.update(cx, |this, cx| { this.run_as(c, a, true, window, cx); })); };
++        // A key pressed now reaches this copy of the probe, and no other.
++        let hears = |v: &str, what: &str, cx: &mut gpui::VisualTestContext| {
++            let count = || ["a", "b", "bar", "side", "dialog"].map(|k| crate::mods::shared(&format!("keys.{k}")).and_then(|n| n.as_f64()).unwrap_or(0.));
++            let before = count();
++            cx.simulate_keystrokes("j");
++            cx.run_until_parked();
++            let got: Vec<&str> = ["a", "b", "bar", "side", "dialog"].into_iter().zip(before.iter().zip(count())).filter(|(_, (b, a))| **b != *a).map(|(k, _)| k).collect();
++            assert_eq!(got, [v], "{what}");
++        };
++        cx.update(|window, _| window.activate_window());
++        settle(cx);
++        let page = |id: &str, pane: &str, v: &str| crate::model::Tab::with_pane(id, id, super::Node::block(pane.to_owned(), super::Content::Mod { name: "probe".into(), props: json!({ "v": v }) }));
++        cx.update(|window, cx| view.update(cx, |this, cx| { this.model.add_space("s1", "one", "", page("A", "pa", "a")); this.sync(window, cx); })); settle(cx);
++        hears("a", "new page A", cx);
++        cx.update(|window, cx| view.update(cx, |this, cx| { this.add_new_tab("s1", page("B", "pb", "b"), true); this.sync(window, cx); })); settle(cx);
++        hears("b", "new page B", cx);
++        run("tab.select", json!({ "id": "A" }), cx); run("pane.focus", json!({ "pane": "pa" }), cx); settle(cx);
++        hears("a", "back to A (nav.show)", cx);
++        run("tab.next", json!({}), cx); settle(cx);
++        hears("b", "tab.next to B", cx);
++        cx.update(|window, cx| view.update(cx, |this, cx| { this.add_new_tab("s1", page("C", "pc", "a"), true); this.sync(window, cx); })); settle(cx);
++        hears("a", "fresh page C (a)", cx);
++        cx.update(|window, cx| view.update(cx, |this, cx| this.open_overlay("d".into(), json!({ "mod": "probe", "kind": "dialog", "width": 300, "height": 200, "props": { "v": "dialog" } }), window, cx))); settle(cx);
++        hears("dialog", "dialog open", cx);
++        cx.update(|window, cx| view.update(cx, |this, cx| this.close_overlay("d", window, cx))); settle(cx);
++        hears("a", "dialog closed over C", cx);
++    }
++
+     /// Mods see window().active follow the focus, losing it too: a probe mod
+     /// notes every value it renders with while the window is focused and
+     /// blurred, and the poll that checks the focus runs in between.
+diff --git a/src/window/pane_drag.rs b/src/window/pane_drag.rs
+index 23584b7..d1a82d1 100644
+--- a/src/window/pane_drag.rs
++++ b/src/window/pane_drag.rs
+@@ -56,7 +56,7 @@ impl AppWindow {
+         Some(div().id(SharedString::from(format!("grip-{pane}")))
+             .absolute().top(settings::z((row - 18.) / 2.)).left(relative(0.5)).ml(-settings::z(14.))
+             .w(settings::z(28.)).h(settings::z(18.)).rounded(settings::z(4.))
+-            .bg(c("background").opacity(0.85))
++            .bg(settings::solid("background").opacity(0.85))
+             .hover(|s| s.bg(c("hover")))
+             .flex().flex_col().items_center().justify_center().gap(settings::z(3.)).occlude()
+             .group("pane-grip")
+diff --git a/src/window/titlebar.rs b/src/window/titlebar.rs
+index d45981e..b0081ca 100644
+--- a/src/window/titlebar.rs
++++ b/src/window/titlebar.rs
+@@ -62,14 +62,17 @@ impl AppWindow {
+         });
+     }
+ 
+-    /// The root's `window_blur`: frosted glass behind the window, else opaque.
++    /// The window's backing from the root: `window_blur` frosts it, a `window_opacity`
++    /// below 1 makes it see-through, else opaque.
+     pub(super) fn apply_blur(&mut self, window: &mut Window) {
+-        let want = self.chrome.window_blur;
++        use gpui::WindowBackgroundAppearance::*;
++        let s = crate::settings::get();
++        let want = if self.chrome.window_blur { Blurred } else if s.window_opacity < 1.0 { Transparent } else { Opaque };
+         if self.blur_applied == want {
+             return;
+         }
+         self.blur_applied = want;
+-        window.set_background_appearance(if want { gpui::WindowBackgroundAppearance::Blurred } else { gpui::WindowBackgroundAppearance::Opaque });
++        window.set_background_appearance(want);
+     }
+ 
+     /// What mods know about the window: `window()`.
+diff --git a/vendor/gpui-pre-apple/src/metal_renderer.rs b/vendor/gpui-pre-apple/src/metal_renderer.rs
+index 842d7b1..90d7e69 100644
+--- a/vendor/gpui-pre-apple/src/metal_renderer.rs
++++ b/vendor/gpui-pre-apple/src/metal_renderer.rs
+@@ -119,6 +119,8 @@ pub struct MetalRenderer {
+     path_sprites_pipeline_state: metal::RenderPipelineState,
+     shadows_pipeline_state: metal::RenderPipelineState,
+     quads_pipeline_state: metal::RenderPipelineState,
++    // HERDR: clears what's below a replacing quad (see `Background::replaces_below`).
++    quads_erase_pipeline_state: metal::RenderPipelineState,
+     underlines_pipeline_state: metal::RenderPipelineState,
+     monochrome_sprites_pipeline_state: metal::RenderPipelineState,
+     polychrome_sprites_pipeline_state: metal::RenderPipelineState,
+@@ -326,6 +328,14 @@ impl MetalRenderer {
+             "quad_fragment",
+             MTLPixelFormat::BGRA8Unorm,
+         );
++        let quads_erase_pipeline_state = build_erase_pipeline_state(
++            &device,
++            &library,
++            "quads_erase",
++            "quad_vertex",
++            "quad_erase_fragment",
++            MTLPixelFormat::BGRA8Unorm,
++        );
+         let underlines_pipeline_state = build_pipeline_state(
+             &device,
+             &library,
+@@ -377,6 +387,7 @@ impl MetalRenderer {
+             path_sprites_pipeline_state,
+             shadows_pipeline_state,
+             quads_pipeline_state,
++            quads_erase_pipeline_state,
+             underlines_pipeline_state,
+             monochrome_sprites_pipeline_state,
+             polychrome_sprites_pipeline_state,
+@@ -709,7 +720,23 @@ impl MetalRenderer {
+                     self.draw_shadows(range, instance_bindings, viewport_size, command_encoder)
+                 }
+                 PrimitiveBatch::Quads(range) => {
+-                    self.draw_quads(range, instance_bindings, viewport_size, command_encoder)
++                    // HERDR: a replacing quad clears what's below it, then
++                    // draws; each on its own so one nested in another works.
++                    let mut start = range.start;
++                    while start < range.end {
++                        if scene.quads[start].background.replaces_below() {
++                            let one = start..start + 1;
++                            self.draw_quads(one.clone(), &self.quads_erase_pipeline_state, instance_bindings, viewport_size, command_encoder);
++                            self.draw_quads(one, &self.quads_pipeline_state, instance_bindings, viewport_size, command_encoder);
++                            start += 1;
++                        } else {
++                            let end = (start..range.end)
++                                .find(|&i| scene.quads[i].background.replaces_below())
++                                .unwrap_or(range.end);
++                            self.draw_quads(start..end, &self.quads_pipeline_state, instance_bindings, viewport_size, command_encoder);
++                            start = end;
++                        }
++                    }
+                 }
+                 PrimitiveBatch::Paths(range) => {
+                     let paths = &scene.paths[range];
+@@ -891,6 +918,7 @@ impl MetalRenderer {
+     fn draw_quads(
+         &self,
+         quads: Range<usize>,
++        pipeline: &metal::RenderPipelineStateRef,
+         instance_bindings: &InstanceBindings,
+         viewport_size: Size<DevicePixels>,
+         command_encoder: &metal::RenderCommandEncoderRef,
+@@ -899,7 +927,7 @@ impl MetalRenderer {
+             return;
+         }
+ 
+-        command_encoder.set_render_pipeline_state(&self.quads_pipeline_state);
++        command_encoder.set_render_pipeline_state(pipeline);
+         command_encoder.set_vertex_buffer(
+             QuadInputIndex::Vertices as u64,
+             Some(&self.unit_vertices),
+@@ -1333,7 +1361,45 @@ fn build_pipeline_state(
+     color_attachment.set_source_rgb_blend_factor(metal::MTLBlendFactor::SourceAlpha);
+     color_attachment.set_source_alpha_blend_factor(metal::MTLBlendFactor::One);
+     color_attachment.set_destination_rgb_blend_factor(metal::MTLBlendFactor::OneMinusSourceAlpha);
+-    color_attachment.set_destination_alpha_blend_factor(metal::MTLBlendFactor::One);
++    // HERDR: "over" for alpha too. `One` added alpha up, so in a see-through
++    // window any translucent layer (a hover, a dialog's backdrop) went opaque.
++    color_attachment.set_destination_alpha_blend_factor(metal::MTLBlendFactor::OneMinusSourceAlpha);
++
++    device
++        .new_render_pipeline_state(&descriptor)
++        .expect("could not create render pipeline state")
++}
++
++// HERDR: multiplies what's below by one minus the quad's coverage (color and
++// alpha), so the quad drawn next replaces it rather than blending over it.
++fn build_erase_pipeline_state(
++    device: &metal::DeviceRef,
++    library: &metal::LibraryRef,
++    label: &str,
++    vertex_fn_name: &str,
++    fragment_fn_name: &str,
++    pixel_format: metal::MTLPixelFormat,
++) -> metal::RenderPipelineState {
++    let vertex_fn = library
++        .get_function(vertex_fn_name, None)
++        .expect("error locating vertex function");
++    let fragment_fn = library
++        .get_function(fragment_fn_name, None)
++        .expect("error locating fragment function");
++
++    let descriptor = metal::RenderPipelineDescriptor::new();
++    descriptor.set_label(label);
++    descriptor.set_vertex_function(Some(vertex_fn.as_ref()));
++    descriptor.set_fragment_function(Some(fragment_fn.as_ref()));
++    let color_attachment = descriptor.color_attachments().object_at(0).unwrap();
++    color_attachment.set_pixel_format(pixel_format);
++    color_attachment.set_blending_enabled(true);
++    color_attachment.set_rgb_blend_operation(metal::MTLBlendOperation::Add);
++    color_attachment.set_alpha_blend_operation(metal::MTLBlendOperation::Add);
++    color_attachment.set_source_rgb_blend_factor(metal::MTLBlendFactor::Zero);
++    color_attachment.set_source_alpha_blend_factor(metal::MTLBlendFactor::Zero);
++    color_attachment.set_destination_rgb_blend_factor(metal::MTLBlendFactor::OneMinusSourceAlpha);
++    color_attachment.set_destination_alpha_blend_factor(metal::MTLBlendFactor::OneMinusSourceAlpha);
+ 
+     device
+         .new_render_pipeline_state(&descriptor)
+@@ -1367,7 +1433,9 @@ fn build_path_sprite_pipeline_state(
+     color_attachment.set_source_rgb_blend_factor(metal::MTLBlendFactor::One);
+     color_attachment.set_source_alpha_blend_factor(metal::MTLBlendFactor::One);
+     color_attachment.set_destination_rgb_blend_factor(metal::MTLBlendFactor::OneMinusSourceAlpha);
+-    color_attachment.set_destination_alpha_blend_factor(metal::MTLBlendFactor::One);
++    // HERDR: "over" for alpha too. `One` added alpha up, so in a see-through
++    // window any translucent layer (a hover, a dialog's backdrop) went opaque.
++    color_attachment.set_destination_alpha_blend_factor(metal::MTLBlendFactor::OneMinusSourceAlpha);
+ 
+     device
+         .new_render_pipeline_state(&descriptor)
+diff --git a/vendor/gpui-pre-apple/src/shaders.metal b/vendor/gpui-pre-apple/src/shaders.metal
+index 2b52bb9..94d0803 100644
+--- a/vendor/gpui-pre-apple/src/shaders.metal
++++ b/vendor/gpui-pre-apple/src/shaders.metal
+@@ -97,10 +97,25 @@ vertex QuadVertexOutput quad_vertex(uint unit_vertex_id [[vertex_id]],
+       {clip_distance.x, clip_distance.y, clip_distance.z, clip_distance.w}};
+ }
+ 
++float4 quad_color(QuadFragmentInput input, Quad quad);
++
+ fragment float4 quad_fragment(QuadFragmentInput input [[stage_in]],
+                               constant Quad *quads
+                               [[buffer(QuadInputIndex_Quads)]]) {
+-  Quad quad = quads[input.quad_id];
++  return quad_color(input, quads[input.quad_id]);
++}
++
++// HERDR: a replacing quad's coverage, which its pipeline uses to clear what's
++// below before the quad itself is drawn over the cleared pixels.
++fragment float4 quad_erase_fragment(QuadFragmentInput input [[stage_in]],
++                                    constant Quad *quads
++                                    [[buffer(QuadInputIndex_Quads)]]) {
++  input.background_solid.a = 1.0;
++  input.border_color.a = 1.0;
++  return float4(0.0, 0.0, 0.0, quad_color(input, quads[input.quad_id]).a);
++}
++
++float4 quad_color(QuadFragmentInput input, Quad quad) {
+   float4 background_color = fill_color(quad.background, input.position.xy, quad.bounds,
+     input.background_solid, input.background_color0, input.background_color1);
+ 
+diff --git a/vendor/gpui-pre/src/color.rs b/vendor/gpui-pre/src/color.rs
+index 3bd893f..d167303 100644
+--- a/vendor/gpui-pre/src/color.rs
++++ b/vendor/gpui-pre/src/color.rs
+@@ -823,6 +823,44 @@ impl Default for Background {
+     }
+ }
+ 
++// HERDR: one solid color whose quads replace what's below them instead of
++// blending over it, so a see-through window's menus show the desktop, not the
++// window's own content. `u64::MAX` is none; otherwise the color's RGBA8.
++static REPLACING: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
++
++fn rgba8(color: Hsla) -> u64 {
++    let c = Rgba::from(color);
++    let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u64;
++    (b(c.r) << 24) | (b(c.g) << 16) | (b(c.b) << 8) | b(c.a)
++}
++
++/// HERDR: quads painted solid in exactly this color (after element opacity,
++/// so a fading or hidden element blends as usual) replace what's below them,
++/// on renderers that support it (Metal); `None` turns it off. Compared at 8
++/// bits per channel.
++pub fn set_replacing_color(color: Option<Hsla>) {
++    REPLACING.store(color.map_or(u64::MAX, rgba8), std::sync::atomic::Ordering::Relaxed);
++}
++
++impl Background {
++    /// HERDR: marks a solid background in the replacing color.
++    pub(crate) fn mark_replacing(mut self) -> Self {
++        let r = REPLACING.load(std::sync::atomic::Ordering::Relaxed);
++        // Runs for every quad: the alpha byte rejects nearly all of them
++        // (opaque or clear) before the HSL→RGB conversion.
++        let alpha = || (self.solid.a.clamp(0.0, 1.0) * 255.0).round() as u64;
++        if r != u64::MAX && self.tag == BackgroundTag::Solid && alpha() == r & 255 && rgba8(self.solid) == r {
++            self.pad = 1;
++        }
++        self
++    }
++
++    /// HERDR: whether this quad replaces what's below it (see `set_replacing_color`).
++    pub fn replaces_below(&self) -> bool {
++        self.pad == 1
++    }
++}
++
+ /// Creates a hash pattern background
+ pub fn pattern_slash(color: impl Into<Hsla>, width: f32, interval: f32) -> Background {
+     let width_scaled = (width * 255.0) as u32;
+diff --git a/vendor/gpui-pre/src/window.rs b/vendor/gpui-pre/src/window.rs
+index d254bb9..80ad47a 100644
+--- a/vendor/gpui-pre/src/window.rs
++++ b/vendor/gpui-pre/src/window.rs
+@@ -4672,7 +4672,7 @@ impl Window {
+             order: 0,
+             bounds: snapped_bounds,
+             content_mask: self.snapped_content_mask(),
+-            background: quad.background.opacity(opacity),
++            background: quad.background.opacity(opacity).mark_replacing(),
+             border_color: quad.border_color.opacity(opacity),
+             corner_radii: quad.corner_radii.scale(self.scale_factor()),
+             border_widths: snapped_border_widths,

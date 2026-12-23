@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Kommand</string>
+  <key>CFBundleDisplayName</key><string>Kommand</string>
+  <key>CFBundleIdentifier</key><string>dev.kommand.app</string>
+  <key>CFBundleExecutable</key><string>Kommand</string>
+  <key>CFBundleIconFile</key><string>Kommand</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSAppleEventsUsageDescription</key><string>Terminal programs running in Kommand can use AppleScript to control other apps.</string>
+</dict>
+</plist>
