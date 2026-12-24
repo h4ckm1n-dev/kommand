@@ -151,4 +151,8 @@ It works daily on k3s and OrbStack clusters. Before you rely on it, know that:
 
 Bug reports are the most useful thing today, above all from a distribution we haven't tried. Start with [CONTRIBUTING.md](CONTRIBUTING.md). For a vulnerability, follow [SECURITY.md](SECURITY.md).
 
-[Apache 2.0](LICENSE). The screenshots show a demo cluster: every name and password in it is made up.
+## Licence
+
+[Apache 2.0 with the Commons Clause](LICENSE). Use it, at work too, copy it, change it and share it. You may not sell it, or sell a service whose value comes mostly from it. That makes it source available, not open source in the OSI sense. [herdr-app](https://github.com/herdrdev/herdr-app) keeps its own Apache 2.0 licence.
+
+The screenshots show a demo cluster: every name and password in it is made up.

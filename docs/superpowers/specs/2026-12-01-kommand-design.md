@@ -168,7 +168,7 @@ Each milestone is usable on its own. ✱ = beyond k9s/Freelens.
 - Custom actions/columns from `kommandd.toml`.
 
 **M6 — Public release**
-- Standalone app build (§5.4), Linux build, docs, Apache 2.0 release, compatibility matrix (k3s, kind, EKS, GKE, AKS).
+- Standalone app build (§5.4), Linux build, docs, public release, compatibility matrix (k3s, kind, EKS, GKE, AKS).
 
 **Daily essentials — what k9s does that Kommand must do** (owner's request, 2026-12-22; audited on 2026-12-23 against k9s' source at `d09a731`; before the final pass). The seven lots are done in code and tests, and their screens were seen once in the app against `orbstack` (CPU and memory with simulated figures: no metrics-server there); the cluster tests, a real drain included, pass there. Fields were tried by replaying the events the host sends (focus, a change a letter, submit), not with a real keyboard.
 
@@ -223,7 +223,7 @@ Left out on purpose: HTTP benchmarks, screen dumps, skins, node shell over SSH; 
 - Port-forwards live in kommandd local (so they survive closing a pane, not quitting the app).
 
 ## 11. Owner decisions
-- **License**: open source, **Apache 2.0** (same as herdr-app).
+- **License** (2026-12-24): source available, **Apache 2.0 with the Commons Clause**: free to use, copy and change, not to sell. herdr-app stays Apache 2.0.
 - **Name**: **Kommand** for the repo, the app and `kommandd` (availability on crates.io, Homebrew and GitHub checked before M6).
 - **Nothing in the cluster, like k9s** (2026-12-01): the in-cluster recorder (option C) is dropped for security; see §4.
 - **Acceptance on production = sandbox namespace**: reads everywhere. Changes during testing (scale, restart, edit, delete, Argo sync) only in a dedicated test namespace (`kommand-sandbox`, created for this). Never a node drain. Everything, including deletions, is tested on `orbstack`.

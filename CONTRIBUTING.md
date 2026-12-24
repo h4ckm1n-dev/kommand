@@ -54,4 +54,4 @@ The [technical reference](docs/reference.md) explains the API and each module.
 - Close in time is never called a cause.
 - Everything clickable has a key.
 
-By contributing, you agree that your work is under the [Apache 2.0](LICENSE) licence.
+By contributing, you agree that your work is under the same [licence](LICENSE) as Kommand: Apache 2.0 with the Commons Clause.

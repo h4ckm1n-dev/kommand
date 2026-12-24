@@ -3,7 +3,7 @@ name = "kommandd"
 description = "Kommand local daemon: loopback-only HTTP API in front of the user's kubeconfig"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 
 [features]
 # Test/bench only: lets `serve` take its token from KOMMANDD_TOKEN. Never in release builds shipped to users.
