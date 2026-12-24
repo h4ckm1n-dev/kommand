@@ -48,7 +48,7 @@ test("g waits for its second key, and any other key forgets it", () => {
   assert.equal(readKey(s, press("g"), false, 600), null);
   assert.equal(readKey(s, press("d"), false, 700), "gd", "to the cause, not describe");
   readKey(s, press("g"), false, 800);
-  assert.equal(readKey(s, press("e"), false, 900), "e");
+  assert.equal(readKey(s, press("w"), false, 900), "w");
   assert.equal(readKey(s, press("d"), false, 950), "d", "the g was forgotten");
   readKey(s, press("g"), false, 1000);
   assert.equal(readKey(s, press("d"), false, 1000 + G_MS), "d", "too late");

@@ -1,0 +1,192 @@
+name = "Longhorn"
+about = "The volumes and their copies: which are safe, on which nodes, and what is backed up"
+every = 30
+
+[detect]
+kinds = ["volumes.longhorn.io"]
+
+[sources.volumes]
+kinds = ["volumes.longhorn.io"]
+[sources.replicas]
+kinds = ["replicas.longhorn.io"]
+[sources.nodes]
+kinds = ["nodes.longhorn.io"]
+[sources.backups]
+kinds = ["backups.longhorn.io"]
+[sources.targets]
+kinds = ["backuptargets.longhorn.io"]
+[sources.recurring]
+kinds = ["recurringjobs.longhorn.io"]
+
+[[cards]]
+title = "Volumes"
+from = "volumes"
+opens = "Volumes"
+parts = [
+  { label = "with all their copies", tone = "ok", when = { path = ".status.robustness", is = ["healthy"] } },
+  { label = "short of copies", tone = "warn", when = { path = ".status.robustness", is = ["degraded"] } },
+  { label = "with no good copy", tone = "bad", when = { path = ".status.robustness", is = ["faulted"] } },
+  { label = "in an unknown state", tone = "warn", when = { path = ".status.robustness", not = ["healthy", "degraded", "faulted"], and = { path = ".status.state", is = ["attached"] } } },
+  { label = "not in use", tone = "dim", when = { path = ".status.state", is = ["detached"] } },
+]
+[[cards]]
+title = "Nodes"
+from = "nodes"
+opens = "Nodes"
+parts = [
+  { label = "ready", tone = "ok", when = { path = ".status.conditions[?(@.type=='Ready')].status", is = ["True"] } },
+  { label = "not ready", tone = "bad", when = { path = ".status.conditions[?(@.type=='Ready')].status", not = ["True"] } },
+  { label = "closed to new copies", tone = "warn", when = { path = ".spec.allowScheduling", is = ["false"] } },
+]
+[[cards]]
+title = "Backups"
+from = "backups"
+by = ".status.state"
+tones = { Completed = "ok", Error = "bad", "*" = "warn" }
+fresh = ".status.backupCreatedAt"
+stale_days = 2
+opens = "Backups"
+
+[[tables]]
+title = "Volumes"
+from = "volumes"
+sort = ["!COPIES", "NAME"]
+empty = "No volume."
+columns = [
+  { name = "NAME", path = ".metadata.name" },
+  { name = "CLAIM", path = ".status.kubernetesStatus.pvcName", no = "none" },
+  { name = "IN", path = ".status.kubernetesStatus.namespace" },
+  { name = "COPIES", path = ".status.robustness", tones = { healthy = "ok", degraded = "warn", faulted = "bad", "*" = "dim" }, no = "unknown" },
+  { name = "WANTED", path = ".spec.numberOfReplicas" },
+  { name = "STATE", path = ".status.state" },
+  { name = "SIZE", path = ".spec.size", as = "bytes" },
+  { name = "ON DISK", path = ".status.actualSize", as = "bytes" },
+  { name = "LAST BACKUP", path = ".status.lastBackupAt", as = "age" },
+]
+[[tables.sections]]
+title = "Volume"
+columns = [
+  { name = "Attached to", path = ".status.currentNodeID", no = "no node" },
+  { name = "Used by", path = ".status.kubernetesStatus.workloadsStatus[*].workloadName" },
+  { name = "Pods", path = ".status.kubernetesStatus.workloadsStatus[*].podName" },
+  { name = "Short of copies since", path = ".status.lastDegradedAt", as = "age" },
+  { name = "Access", path = ".spec.accessMode" },
+  { name = "Last backup", path = ".status.lastBackup", no = "none" },
+]
+[[tables.sections]]
+title = "Conditions"
+each = ".status.conditions[*]"
+columns = [{ name = "TYPE", path = ".type" }, { name = "IS", path = ".status" }, { name = "WHY", path = ".message | .reason" }]
+
+[[tables]]
+title = "Copies"
+from = "replicas"
+sort = ["!FAILED", "!SAFE", "VOLUME", "NODE"]
+empty = "No copy."
+columns = [
+  { name = "VOLUME", path = ".spec.volumeName" },
+  { name = "NODE", path = ".spec.nodeID", no = "none has room" },
+  { name = "STATE", path = ".status.currentState", tones = { running = "dim", stopped = "dim", error = "bad", unknown = "bad", "*" = "warn" }, no = "unknown" },
+  { name = "SAFE", path = ".spec.healthyAt", tones = { "*" = "ok" }, yes = "yes", no = "being built" },
+  { name = "FAILED", path = ".spec.failedAt", tones = { "*" = "bad" }, yes = "yes" },
+  { name = "DISK", path = ".spec.diskPath" },
+  { name = "NAME", path = ".metadata.name" },
+]
+
+[[tables]]
+title = "Nodes"
+from = "nodes"
+sort = ["!READY", "!NEW COPIES", "NAME"]
+columns = [
+  { name = "NAME", path = ".metadata.name" },
+  { name = "READY", path = ".status.conditions[?(@.type=='Ready')].status", tones = { True = "ok", "*" = "bad" }, no = "unknown" },
+  { name = "NEW COPIES", path = ".spec.allowScheduling", tones = { false = "warn" }, yes = "open", no = "closed" },
+  { name = "ZONE", path = ".status.zone" },
+  { name = "WHY", path = ".status.conditions[?(@.type=='Ready')].message" },
+]
+[[tables.sections]]
+title = "Disks"
+each = ".status.diskStatus[*]"
+columns = [
+  { name = "DISK", path = ".diskPath | .diskName" },
+  { name = "FREE", path = ".storageAvailable", as = "bytes" },
+  { name = "OF", path = ".storageMaximum", as = "bytes" },
+  { name = "PROMISED", path = ".storageScheduled", as = "bytes" },
+  { name = "TAKES COPIES", path = ".conditions[?(@.type=='Schedulable')].status", tones = { True = "ok", "*" = "warn" } },
+]
+
+[[tables]]
+title = "Backups"
+from = "backups"
+sort = ["-MADE", "NAME"]
+empty = "No backup: the copies don't replace one, a deletion reaches them all."
+columns = [
+  { name = "NAME", path = ".metadata.name" },
+  { name = "VOLUME", path = ".status.volumeName" },
+  { name = "STATE", path = ".status.state", tones = { Completed = "ok", Error = "bad", "*" = "warn" }, no = "waiting" },
+  { name = "MADE", path = ".status.backupCreatedAt", as = "age" },
+  { name = "SIZE", path = ".status.size", as = "bytes" },
+]
+[[tables.sections]]
+title = "Backup"
+columns = [{ name = "Goes to", path = ".status.url" }, { name = "Why it failed", path = ".status.error", tone = "bad" }]
+
+[[tables]]
+title = "Backup targets"
+from = "targets"
+sort = ["!ANSWERS", "NAME"]
+empty = "No place to put backups."
+columns = [
+  { name = "NAME", path = ".metadata.name" },
+  { name = "ANSWERS", path = ".status.available", tones = { true = "ok", "*" = "bad" }, no = "unknown" },
+  { name = "WHERE", path = ".spec.backupTargetURL", no = "nowhere: not set" },
+  { name = "CHECKED", path = ".status.lastSyncedAt", as = "age" },
+]
+[[tables.sections]]
+title = "State"
+each = ".status.conditions[*]"
+columns = [{ name = "TYPE", path = ".type" }, { name = "IS", path = ".status" }, { name = "WHY", path = ".message | .reason" }]
+
+[[tables]]
+title = "Recurring jobs"
+from = "recurring"
+sort = ["NAME"]
+empty = "Nothing is planned: snapshots and backups are only made by hand."
+columns = [
+  { name = "NAME", path = ".metadata.name" },
+  { name = "DOES", path = ".spec.task" },
+  { name = "WHEN", path = ".spec.cron" },
+  { name = "KEEPS", path = ".spec.retain" },
+  { name = "FOR", path = ".spec.groups[*]", no = "the volumes that name it" },
+]
+
+[[actions]]
+name = "Take a snapshot"
+key = "s"
+tag = "write"
+on = ["volumes.longhorn.io"]
+does = "Keeps the volume as it is now, on the same disks. It is not a backup: it is lost with the volume."
+refuse = [{ when = { path = ".status.state", not = ["attached"] }, say = "Longhorn only takes a snapshot of a volume in use." }]
+[actions.create]
+apiVersion = "longhorn.io/v1beta2"
+kind = "Snapshot"
+metadata = { generateName = "kommand-" }
+spec = { volume = "{.metadata.name}", createSnapshot = true }
+
+[[actions]]
+name = "Close to new copies"
+key = "p"
+tag = "write"
+on = ["nodes.longhorn.io"]
+does = "Longhorn puts no new copy on this node. Those there stay."
+refuse = [{ when = { path = ".spec.allowScheduling", is = ["false"] }, say = "It is already closed." }]
+patch = { spec = { allowScheduling = false } }
+
+[[actions]]
+name = "Open to new copies"
+key = "r"
+tag = "write"
+on = ["nodes.longhorn.io"]
+does = "Longhorn may put copies on this node again."
+refuse = [{ when = { path = ".spec.allowScheduling", not = ["false"] }, say = "It is already open." }]
+patch = { spec = { allowScheduling = true } }

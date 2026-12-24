@@ -769,16 +769,15 @@ async fn many_pods_share_a_bounded_number_of_streams() {
     let id = a
         .open(json!({"res": "apps/v1/deployments", "ns": NS, "name": "many"}))
         .await;
-    let v = a
-        .state(&id, "every stream", |v| {
-            v["streams"]["queued"].as_u64() > Some(0)
+    a.state(&id, "every stream", |v| {
+        v["streams"]["queued"].as_u64() > Some(0)
                 && count(&texts(v), "hello-many") >= MAX_STREAMS - 1
-        })
-        .await;
+                // read before the others: the last in line would never get a place. Its status proves
+                // nothing: it leaves its place between two tries, and may be queued again by now
+                && count(&texts(v), "crash-line") > 0
+    })
+    .await;
     assert!(a.logs.streams() <= MAX_STREAMS);
-    // it stops between two tries, and leaves its place then
-    assert_ne!(source(&v, "crash")["status"], "queued");
-    assert!(count(&texts(&v), "crash-line") > 0);
     let with = |v: &Value, status: &str| -> Vec<String> {
         let all = v["sources"].as_array().unwrap().iter();
         all.filter(|s| s["status"] == status && s["pod"] != "crash")
@@ -790,7 +789,10 @@ async fn many_pods_share_a_bounded_number_of_streams() {
         .unwrap();
     let v = a
         .state(&id, "30 open, 5 queued", |v| {
-            with(v, "open").len() == MAX_STREAMS && with(v, "queued").len() == 5
+            // the deleted pod may still be queued for a moment
+            with(v, "open").len() == MAX_STREAMS
+                && with(v, "queued").len() == 5
+                && v["streams"]["queued"] == 5
         })
         .await;
     assert_eq!(

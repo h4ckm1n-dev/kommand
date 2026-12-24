@@ -95,6 +95,11 @@ lasts answers 202 before 30 s, and `/v1/helm/jobs/{id}` gives its end. helm runs
 an unnamed file: it finishes even when kommandd stops. The UI then says that the end is unknown, and reads the release again before another try. If the Mac itself stops, the release stays `pending`: roll back (`u`). Kommand reads the repositories, it never adds or
 updates one.
 
+Plugins (`kommandd/src/plugins/`, files in `kommandd/plugins/` and `~/.config/kommand/plugins/`, format in [plugins.md](plugins.md)): `GET /v1/plugins?ctx=`
+gives those the cluster has, and the user's files that can't be read; `/v1/plugins/page?ctx=&id=&ns=&cards=` the figures and tables (`cards=true`: figures
+alone), `/v1/plugins/detail` a row's sections and actions. `POST /v1/plugins/act` changes one object: `dry` says what would be sent (`sends`), and the change must bring that back as `shown`, or it gets a 409; the change itself goes through the
+policy (`confirm`) with the resourceVersion that was read. The page is drawn by `views/tool.js`, which knows no product.
+
 Security (`rbac.rs`, `hygiene.rs`, `scan.rs`): `/v1/rbac/can-i` and `/rules` ask the cluster; `/who-can` and `/account` are
 computed from roles and bindings, so they don't see another authorizer (a cloud's IAM, the node authorizer).
 `/v1/hygiene` checks the declared workloads by app; a missing CPU limit is not a point (it throttles more than it protects), an API version
@@ -164,7 +169,7 @@ Its tag is the owner's word: kommandd applies the cluster's policy to it, and ca
 ## The UI: `mods/kommand`
 
 One herdr-app mod; `props().view` picks the region (`side`, `bar`, `picker`, `triage`, `apps`, `history`, `resources`, `containers`, `files`, `confirm`,
-`detail`, `edit`, `forwards`, `drain`, `metrics`, `helm`, `upgrade`, `security`, `text`, `seal`, `custom`, `help`, `logs`, `settings`). `api.js` is the kommandd client (token from the Keychain, `call`, `get`, `poll`, shared
+`detail`, `edit`, `forwards`, `drain`, `metrics`, `helm`, `upgrade`, `security`, `tool`, `choose`, `text`, `seal`, `custom`, `help`, `logs`, `settings`). `api.js` is the kommandd client (token from the Keychain, `call`, `get`, `poll`, shared
 `kommand.ctx` / `kommand.ns`). Each screen is a tab of the main area found by its name (`views/nav.js`):
 Triage (`views/triage.js`) long-polls `/v1/incidents` while on screen and shows problems, not incidents, the most
 pressing first (`problemsOf` in `logic/triage.js`): incidents of one proven cause (the same Secret, an image that doesn't
@@ -244,7 +249,7 @@ A view exports `onKey` (true when it did something) and `keys`, and never listen
 page closes its logs, never a shell or an editor. The pointer on a terminal shows its ✕ (`views/pane.js`, the pane header of `layouts/kommand.json`), which closes it as `⌘⇧W` does; a page shows none. Under 360 px of height a page's header is one line, under 220 it goes
 (`isShort`, `isTiny` in `views/look.js`, whose `theme()` also keeps the dim text readable in every theme). Helm (`views/helm.js`): releases, `→` their revisions; `↵` manifest, `ctrl-v` values
 (`x` reveals), `=` differences with the current revision, `e` upgrade, `u` roll back, `ctrl-d` uninstall. Security (`views/security.js`),
-`1` to `4`: hygiene, rights (`/` asks `get secrets`, `get /metrics` or `account ns/name`), policies, images (`↵` scans, `ctrl-d` stops); `ctrl-g` reads either screen again. Edit (`views/edit.js`, `i` or a click to type) always shows the server-side dry-run
+`1` to `5`: overview (the cards of the plugins whose `area` is security, `readCards`), hygiene, rights (`/` asks `get secrets`, `get /metrics` or `account ns/name`), policies, images (`↵` scans, `ctrl-d` stops); `ctrl-g` reads either screen again. Edit (`views/edit.js`, `i` or a click to type) always shows the server-side dry-run
 diff before applying that same text; a change (not a restart, which git says nothing of) to an object Argo CD manages
 says so in its dialog, or with its result when confirmed before that check answered. The nvim keys
 (`$VISUAL`, `$EDITOR`, else nvim) run `kommandd text` in a terminal (`kommandd/src/editor.rs`): it asks the daemon for

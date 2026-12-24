@@ -1,0 +1,111 @@
+name = "cert-manager"
+about = "The certificates of this cluster: which are valid, until when, who issues them"
+every = 60
+
+[detect]
+kinds = ["certificates.cert-manager.io"]
+
+[sources.certs]
+kinds = ["certificates.cert-manager.io"]
+[sources.issuers]
+kinds = ["clusterissuers.cert-manager.io", "issuers.cert-manager.io"]
+[sources.requests]
+kinds = ["certificaterequests.cert-manager.io"]
+[sources.challenges]
+kinds = ["challenges.acme.cert-manager.io"]
+
+[[cards]]
+title = "Certificates"
+from = "certs"
+opens = "Certificates"
+parts = [
+  { label = "ready", tone = "ok", when = { path = ".status.conditions[?(@.type=='Ready')].status", is = ["True"] } },
+  { label = "not ready", tone = "bad", when = { path = ".status.conditions[?(@.type=='Ready')].status", not = ["True"] } },
+  { label = "being issued", tone = "warn", when = { path = ".status.conditions[?(@.type=='Issuing')].status", is = ["True"] } },
+]
+[[cards]]
+title = "Issuers"
+from = "issuers"
+opens = "Issuers"
+parts = [
+  { label = "ready", tone = "ok", when = { path = ".status.conditions[?(@.type=='Ready')].status", is = ["True"] } },
+  { label = "not ready", tone = "bad", when = { path = ".status.conditions[?(@.type=='Ready')].status", not = ["True"] } },
+]
+
+[[tables]]
+title = "Certificates"
+from = "certs"
+sort = ["!READY", "EXPIRES", "NAME"]
+empty = "No certificate."
+columns = [
+  { name = "NAME", path = ".metadata.name" },
+  { name = "IN", path = ".metadata.namespace" },
+  { name = "READY", path = ".status.conditions[?(@.type=='Ready')].status", tones = { True = "ok", "*" = "bad" }, no = "not yet" },
+  { name = "EXPIRES", path = ".status.notAfter", as = "age" },
+  { name = "RENEWS", path = ".status.renewalTime", as = "age" },
+  { name = "ISSUER", path = ".spec.issuerRef.name" },
+  { name = "FOR", path = ".spec.dnsNames[*]" },
+]
+[[tables.sections]]
+title = "Certificate"
+columns = [
+  { name = "Names", path = ".spec.dnsNames[*] | .spec.commonName" },
+  { name = "Kept in Secret", path = ".spec.secretName" },
+  { name = "State", path = ".status.conditions[?(@.type=='Ready')].message" },
+  { name = "Failed attempts", path = ".status.failedIssuanceAttempts", tone = "bad" },
+  { name = "Last failure", path = ".status.lastFailureTime", as = "age" },
+  { name = "Times issued", path = ".status.revision" },
+]
+
+[[tables]]
+title = "Issuers"
+from = "issuers"
+sort = ["!READY", "NAME"]
+empty = "No issuer: no certificate can be made."
+columns = [
+  { name = "NAME", path = ".metadata.name" },
+  { name = "KIND", path = ".kind" },
+  { name = "IN", path = ".metadata.namespace", no = "whole cluster" },
+  { name = "READY", path = ".status.conditions[?(@.type=='Ready')].status", tones = { True = "ok", "*" = "bad" }, no = "not yet" },
+  { name = "FROM", path = ".spec.acme.server | .spec.vault.server | .spec.ca.secretName" },
+]
+[[tables.sections]]
+title = "Issuer"
+columns = [{ name = "State", path = ".status.conditions[?(@.type=='Ready')].message" }, { name = "Contact", path = ".spec.acme.email" }]
+
+[[tables]]
+title = "Requests"
+from = "requests"
+sort = ["-ASKED", "NAME"]
+empty = "No request."
+columns = [
+  { name = "NAME", path = ".metadata.name" },
+  { name = "IN", path = ".metadata.namespace" },
+  { name = "STATE", path = ".status.conditions[?(@.type=='Ready')].reason", tones = { Issued = "ok", Failed = "bad", Denied = "bad", "*" = "warn" }, no = "waiting" },
+  { name = "ASKED", path = ".metadata.creationTimestamp", as = "age" },
+]
+[[tables.sections]]
+title = "Request"
+columns = [{ name = "State", path = ".status.conditions[?(@.type=='Ready')].message" }, { name = "Issuer", path = ".spec.issuerRef.name" }]
+
+[[tables]]
+title = "Challenges"
+from = "challenges"
+sort = ["NAME"]
+empty = "No proof of a domain is under way."
+columns = [
+  { name = "NAME", path = ".metadata.name" },
+  { name = "FOR", path = ".spec.dnsName" },
+  { name = "HOW", path = ".spec.type" },
+  { name = "STATE", path = ".status.state", tones = { valid = "ok", invalid = "bad", expired = "bad", errored = "bad", "*" = "warn" }, no = "waiting" },
+  { name = "WHY", path = ".status.reason" },
+]
+
+[[actions]]
+name = "Renew now"
+key = "s"
+tag = "write"
+on = ["certificates.cert-manager.io"]
+does = "cert-manager asks for a new certificate now. The current one is used until the new one is there."
+refuse = [{ when = { path = ".status.conditions[?(@.type=='Issuing')].status", is = ["True"] }, say = "It is already being issued." }]
+condition = { type = "Issuing", status = "True", reason = "ManuallyTriggered", message = "Certificate re-issuance manually triggered" }

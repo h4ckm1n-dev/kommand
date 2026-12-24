@@ -17,7 +17,8 @@
 | Drain | Options, then drain | A plan first: who leaves, what is lost, what can't start elsewhere |
 | Secrets | Decoded on demand | Masked in YAML, editor, diffs and Helm values; revealed on demand |
 | Logs | Per pod or workload | Also a whole application, namespace or cluster, with filters, levels and an error chart |
-| Extending it | Plugins, aliases, hotkeys, views, jumps | Actions, aliases, keys, columns, jumps in one file |
+| Extending it | Plugins, aliases, hotkeys, views, jumps | Actions, aliases, keys, columns, jumps in one file; [plugins](plugins.md) that give a product its page, without code |
+| Argo CD, Trivy, Kyverno, Velero… | Their objects, as tables | A page each, found by itself: figures, tables and actions |
 | Platforms | Linux, macOS, Windows | macOS |
 
 **Keep k9s** over SSH, on Linux or Windows, or for the lightest tool.

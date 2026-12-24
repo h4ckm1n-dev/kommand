@@ -1,0 +1,206 @@
+name = "Flux"
+about = "What git deploys here: what is applied, what fails, what is paused"
+every = 15
+
+[detect]
+kinds = ["kustomizations.kustomize.toolkit.fluxcd.io", "helmreleases.helm.toolkit.fluxcd.io", "gitrepositories.source.toolkit.fluxcd.io"]
+
+[sources.kustomizations]
+kinds = ["kustomizations.kustomize.toolkit.fluxcd.io"]
+[sources.releases]
+kinds = ["helmreleases.helm.toolkit.fluxcd.io"]
+[sources.from]
+kinds = [
+  "gitrepositories.source.toolkit.fluxcd.io", "ocirepositories.source.toolkit.fluxcd.io",
+  "helmrepositories.source.toolkit.fluxcd.io", "buckets.source.toolkit.fluxcd.io",
+]
+
+[[cards]]
+title = "Kustomizations"
+from = "kustomizations"
+opens = "Kustomizations"
+parts = [
+  { label = "applied", tone = "ok", when = { path = ".status.conditions[?(@.type=='Ready')].status", is = ["True"] } },
+  { label = "failed", tone = "bad", when = { path = ".status.conditions[?(@.type=='Ready')].status", is = ["False"] } },
+  { label = "under way", tone = "warn", when = { path = ".status.conditions[?(@.type=='Ready')].status", not = ["True", "False"] } },
+  { label = "paused", tone = "warn", when = { path = ".spec.suspend", is = ["true"] } },
+]
+[[cards]]
+title = "Helm releases"
+from = "releases"
+opens = "Helm releases"
+parts = [
+  { label = "installed", tone = "ok", when = { path = ".status.conditions[?(@.type=='Ready')].status", is = ["True"] } },
+  { label = "failed", tone = "bad", when = { path = ".status.conditions[?(@.type=='Ready')].status", is = ["False"] } },
+  { label = "under way", tone = "warn", when = { path = ".status.conditions[?(@.type=='Ready')].status", not = ["True", "False"] } },
+  { label = "paused", tone = "warn", when = { path = ".spec.suspend", is = ["true"] } },
+]
+[[cards]]
+title = "Sources"
+from = "from"
+opens = "Sources"
+parts = [
+  { label = "read", tone = "ok", when = { path = ".status.conditions[?(@.type=='Ready')].status", is = ["True"] } },
+  { label = "failed", tone = "bad", when = { path = ".status.conditions[?(@.type=='Ready')].status", is = ["False"] } },
+  { label = "paused", tone = "warn", when = { path = ".spec.suspend", is = ["true"] } },
+]
+
+[[tables]]
+title = "Kustomizations"
+from = "kustomizations"
+sort = ["!READY", "!MODE", "NAME"]
+empty = "No Kustomization."
+columns = [
+  { name = "NAME", path = ".metadata.name" },
+  { name = "IN", path = ".metadata.namespace" },
+  { name = "READY", path = ".status.conditions[?(@.type=='Ready')].status", tones = { True = "ok", False = "bad", "*" = "warn" }, no = "not yet" },
+  { name = "MODE", path = ".spec.suspend", tones = { true = "warn" }, yes = "paused", no = "auto" },
+  { name = "FROM", path = ".spec.sourceRef.name" },
+  { name = "PATH", path = ".spec.path", no = "./" },
+  { name = "REVISION", path = ".status.lastAppliedRevision", no = "none applied" },
+]
+[[tables.sections]]
+title = "Kustomization"
+columns = [
+  { name = "State", path = ".status.conditions[?(@.type=='Ready')].message" },
+  { name = "Last revision tried", path = ".status.lastAttemptedRevision" },
+  { name = "Looks every", path = ".spec.interval" },
+  { name = "Deletes what git no longer has", path = ".spec.prune", yes = "yes", no = "no" },
+  { name = "Waits for", path = ".spec.dependsOn[*].name" },
+]
+[[tables.sections]]
+title = "Objects"
+each = ".status.inventory.entries[*]"
+columns = [{ name = "NAMESPACE_NAME_GROUP_KIND", path = ".id" }, { name = "VERSION", path = ".v" }]
+
+[[tables]]
+title = "Helm releases"
+from = "releases"
+sort = ["!READY", "!MODE", "NAME"]
+empty = "No HelmRelease."
+columns = [
+  { name = "NAME", path = ".metadata.name" },
+  { name = "IN", path = ".metadata.namespace" },
+  { name = "READY", path = ".status.conditions[?(@.type=='Ready')].status", tones = { True = "ok", False = "bad", "*" = "warn" }, no = "not yet" },
+  { name = "MODE", path = ".spec.suspend", tones = { true = "warn" }, yes = "paused", no = "auto" },
+  { name = "CHART", path = ".spec.chart.spec.chart | .spec.chartRef.name" },
+  { name = "VERSION", path = ".status.history[0].chartVersion", no = "none installed" },
+  { name = "TO", path = ".spec.targetNamespace | .metadata.namespace" },
+]
+[[tables.sections]]
+title = "Release"
+columns = [
+  { name = "State", path = ".status.conditions[?(@.type=='Ready')].message" },
+  { name = "Follows", path = ".spec.chart.spec.version", no = "the latest" },
+  { name = "Failures in a row", path = ".status.failures", tone = "bad" },
+  { name = "Looks every", path = ".spec.interval" },
+  { name = "Waits for", path = ".spec.dependsOn[*].name" },
+]
+[[tables.sections]]
+title = "Versions"
+each = ".status.history[*]"
+columns = [
+  { name = "REVISION", path = ".version" },
+  { name = "CHART", path = ".chartVersion" },
+  { name = "STATE", path = ".status", tones = { deployed = "ok", failed = "bad", "*" = "dim" } },
+  { name = "WHEN", path = ".lastDeployed", as = "age" },
+]
+
+[[tables]]
+title = "Sources"
+from = "from"
+sort = ["!READY", "!MODE", "NAME"]
+empty = "No source: Flux has nothing to read."
+columns = [
+  { name = "NAME", path = ".metadata.name" },
+  { name = "KIND", path = ".kind" },
+  { name = "IN", path = ".metadata.namespace" },
+  { name = "READY", path = ".status.conditions[?(@.type=='Ready')].status", tones = { True = "ok", False = "bad", "*" = "warn" }, no = "not said" },
+  { name = "MODE", path = ".spec.suspend", tones = { true = "warn" }, yes = "paused", no = "auto" },
+  { name = "ADDRESS", path = ".spec.url | .spec.bucketName" },
+  { name = "FOLLOWS", path = ".spec.ref.commit | .spec.ref.name | .spec.ref.digest | .spec.ref.semver | .spec.ref.tag | .spec.ref.branch" },
+  { name = "CHANGED", path = ".status.artifact.lastUpdateTime", as = "age" },
+]
+[[tables.sections]]
+title = "Source"
+columns = [
+  { name = "State", path = ".status.conditions[?(@.type=='Ready')].message" },
+  { name = "Revision", path = ".status.artifact.revision" },
+  { name = "Looks every", path = ".spec.interval" },
+  { name = "Logs in with", path = ".spec.secretRef.name", no = "nothing" },
+]
+
+[[actions]]
+name = "Apply now"
+key = "s"
+tag = "write"
+on = ["kustomizations.kustomize.toolkit.fluxcd.io", "helmreleases.helm.toolkit.fluxcd.io"]
+does = "Flux applies the last revision it read, without waiting for its time. To read git again first, do it on the source."
+refuse = [{ when = { path = ".spec.suspend", is = ["true"] }, say = "It is paused: resume it first." }]
+patch = { metadata = { annotations = { "reconcile.fluxcd.io/requestedAt" = "{now}" } } }
+
+[[actions]]
+name = "Read again now"
+key = "s"
+tag = "write"
+on = ["gitrepositories.source.toolkit.fluxcd.io", "ocirepositories.source.toolkit.fluxcd.io", "helmrepositories.source.toolkit.fluxcd.io", "buckets.source.toolkit.fluxcd.io"]
+does = "Flux reads this source now. What has changed is then deployed by all that follows it."
+refuse = [
+  { when = { path = ".spec.suspend", is = ["true"] }, say = "It is paused: resume it first." },
+  { when = { path = ".spec.type", is = ["oci"] }, say = "Flux never reads an OCI Helm repository by itself: each release reads its own chart." },
+]
+patch = { metadata = { annotations = { "reconcile.fluxcd.io/requestedAt" = "{now}" } } }
+
+[[actions]]
+name = "Force the release"
+key = "F"
+tag = "danger"
+on = ["helmreleases.helm.toolkit.fluxcd.io"]
+does = "Flux installs or upgrades the release once more even if nothing has changed, or after it gave up."
+refuse = [{ when = { path = ".spec.suspend", is = ["true"] }, say = "It is paused: resume it first." }]
+patch = { metadata = { annotations = { "reconcile.fluxcd.io/requestedAt" = "{now}", "reconcile.fluxcd.io/forceAt" = "{now}" } } }
+
+[[actions]]
+name = "Pause"
+key = "p"
+tag = "write"
+on = ["kustomizations.kustomize.toolkit.fluxcd.io", "helmreleases.helm.toolkit.fluxcd.io"]
+does = "Flux leaves it alone until you resume: changes of git are not applied, and changes made by hand stay."
+refuse = [{ when = { path = ".spec.suspend", is = ["true"] }, say = "It is already paused." }]
+patch = { spec = { suspend = true } }
+
+[[actions]]
+name = "Pause the source"
+key = "p"
+tag = "write"
+on = ["gitrepositories.source.toolkit.fluxcd.io", "ocirepositories.source.toolkit.fluxcd.io", "helmrepositories.source.toolkit.fluxcd.io", "buckets.source.toolkit.fluxcd.io"]
+does = "Flux reads nothing new from it. What follows it still applies the last revision read, and still undoes changes made by hand: to keep those, pause what follows it."
+refuse = [{ when = { path = ".spec.suspend", is = ["true"] }, say = "It is already paused." }]
+patch = { spec = { suspend = true } }
+
+[[actions]]
+name = "Resume"
+key = "r"
+tag = "write"
+on = ["kustomizations.kustomize.toolkit.fluxcd.io"]
+does = "Flux applies the last revision at once: changes made by hand are undone and, if it prunes, what git no longer has is deleted."
+refuse = [{ when = { path = ".spec.suspend", not = ["true"] }, say = "It is not paused." }]
+patch = { spec = { suspend = false } }
+
+[[actions]]
+name = "Resume the release"
+key = "r"
+tag = "write"
+on = ["helmreleases.helm.toolkit.fluxcd.io"]
+does = "Flux follows the chart and its values again, and upgrades at once if they changed. Changes made by hand are undone by that upgrade, or if drift detection is on."
+refuse = [{ when = { path = ".spec.suspend", not = ["true"] }, say = "It is not paused." }]
+patch = { spec = { suspend = false } }
+
+[[actions]]
+name = "Resume the source"
+key = "r"
+tag = "write"
+on = ["gitrepositories.source.toolkit.fluxcd.io", "ocirepositories.source.toolkit.fluxcd.io", "helmrepositories.source.toolkit.fluxcd.io", "buckets.source.toolkit.fluxcd.io"]
+does = "Flux reads it again at once. What has changed is then deployed by all that follows it."
+refuse = [{ when = { path = ".spec.suspend", not = ["true"] }, say = "It is not paused." }]
+patch = { spec = { suspend = false } }

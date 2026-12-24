@@ -1,0 +1,125 @@
+name = "Prometheus Operator"
+about = "What is measured, which rules watch it, and whether each server runs"
+every = 60
+
+[detect]
+kinds = ["prometheuses.monitoring.coreos.com", "prometheusagents.monitoring.coreos.com"]
+
+[sources.servers]
+kinds = [
+  "prometheuses.monitoring.coreos.com", "prometheusagents.monitoring.coreos.com",
+  "alertmanagers.monitoring.coreos.com", "thanosrulers.monitoring.coreos.com",
+]
+[sources.files]
+kinds = ["prometheusrules.monitoring.coreos.com"]
+[sources.rules]
+kinds = ["prometheusrules.monitoring.coreos.com"]
+each = ".spec.groups[*].rules[*]"
+[sources.monitors]
+kinds = [
+  "servicemonitors.monitoring.coreos.com", "podmonitors.monitoring.coreos.com",
+  "probes.monitoring.coreos.com", "scrapeconfigs.monitoring.coreos.com",
+]
+
+[[cards]]
+title = "Servers"
+from = "servers"
+opens = "Servers"
+parts = [
+  { label = "available", tone = "ok", when = { path = ".status.conditions[?(@.type=='Available')].status", is = ["True"] } },
+  { label = "short of pods", tone = "warn", when = { path = ".status.conditions[?(@.type=='Available')].status", is = ["Degraded"] } },
+  { label = "down", tone = "bad", when = { path = ".status.conditions[?(@.type=='Available')].status", not = ["True", "Degraded"] } },
+  { label = "with settings not applied", tone = "bad", when = { path = ".status.conditions[?(@.type=='Reconciled')].status", is = ["False"] } },
+]
+[[cards]]
+title = "Rules"
+from = "rules"
+opens = "Alerts"
+parts = [
+  { label = "alerts", when = { path = ".alert", there = true } },
+  { label = "critical", tone = "dim", when = { path = ".labels.severity", is = ["critical"] } },
+  { label = "calculations", when = { path = ".record", there = true } },
+]
+[[cards]]
+title = "Measured"
+from = "monitors"
+by = ".kind"
+opens = "Measured"
+
+[[tables]]
+title = "Servers"
+from = "servers"
+sort = ["!AVAILABLE", "!SETTINGS OK", "KIND", "NAME"]
+empty = "The operator is there, and no server was asked for."
+columns = [
+  { name = "NAME", path = ".metadata.name" },
+  { name = "KIND", path = ".kind" },
+  { name = "IN", path = ".metadata.namespace" },
+  { name = "AVAILABLE", path = ".status.conditions[?(@.type=='Available')].status", tones = { True = "ok", Degraded = "warn", "*" = "bad" }, no = "unknown" },
+  { name = "SETTINGS OK", path = ".status.conditions[?(@.type=='Reconciled')].status", tones = { True = "ok", "*" = "bad" }, no = "unknown" },
+  { name = "PODS", path = ".status.availableReplicas", no = "0" },
+  { name = "OF", path = ".spec.replicas", no = "1" },
+  { name = "KEEPS", path = ".spec.retention" },
+  { name = "DISK", path = ".spec.storage.volumeClaimTemplate.spec.resources.requests.storage", no = "none: lost on restart" },
+]
+[[tables.sections]]
+title = "Server"
+columns = [
+  { name = "Version", path = ".spec.version" },
+  { name = "Sends alerts to", path = ".spec.alerting.alertmanagers[*].name" },
+  { name = "Sends measures to", path = ".spec.remoteWrite[*].url" },
+  { name = "Paused", path = ".spec.paused", yes = "yes: changes are not applied", no = "no" },
+]
+[[tables.sections]]
+title = "State"
+each = ".status.conditions[*]"
+columns = [{ name = "TYPE", path = ".type" }, { name = "IS", path = ".status" }, { name = "WHY", path = ".message | .reason" }]
+
+[[tables]]
+title = "Alerts"
+from = "rules"
+only = { path = ".alert", there = true }
+sort = ["SEVERITY", "ALERT"]
+empty = "No alert rule: nothing here warns anybody."
+columns = [
+  { name = "ALERT", path = ".alert" },
+  { name = "SEVERITY", path = ".labels.severity" },
+  { name = "AFTER", path = ".for", no = "at once" },
+  { name = "SAYS", path = ".annotations.summary | .annotations.description | .annotations.message" },
+]
+
+[[tables]]
+title = "Rule files"
+from = "files"
+sort = ["NAME"]
+empty = "No rule file."
+columns = [
+  { name = "NAME", path = ".metadata.name" },
+  { name = "IN", path = ".metadata.namespace" },
+  { name = "GROUPS", path = ".spec.groups[*].name" },
+]
+[[tables.sections]]
+title = "Rules"
+each = ".spec.groups[*].rules[*]"
+columns = [{ name = "NAME", path = ".alert | .record" }, { name = "SEVERITY", path = ".labels.severity" }, { name = "AFTER", path = ".for" }, { name = "WHEN", path = ".expr" }]
+
+[[tables]]
+title = "Measured"
+from = "monitors"
+sort = ["NAME"]
+empty = "Nothing says what to measure."
+columns = [
+  { name = "NAME", path = ".metadata.name" },
+  { name = "KIND", path = ".kind" },
+  { name = "IN", path = ".metadata.namespace" },
+  { name = "PORTS", path = ".spec.endpoints[*].port | .spec.podMetricsEndpoints[*].port" },
+  { name = "EVERY", path = ".spec.endpoints[*].interval | .spec.podMetricsEndpoints[*].interval | .spec.interval | .spec.scrapeInterval", no = "the server's default" },
+]
+[[tables.sections]]
+title = "Where"
+columns = [
+  { name = "Namespaces", path = ".spec.namespaceSelector.matchNames[*]", no = "its own" },
+  { name = "Every namespace", path = ".spec.namespaceSelector.any", yes = "yes", no = "no" },
+  { name = "Services or pods with", path = ".spec.selector.matchLabels" },
+  { name = "Addresses", path = ".spec.targets.staticConfig.static[*] | .spec.staticConfigs[*].targets[*]" },
+]

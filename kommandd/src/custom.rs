@@ -149,6 +149,8 @@ pub enum Step {
     Key(String),
     Nth(usize),
     All,
+    /// `[?(@.type=="Ready")]`: the elements whose field is this text.
+    Where(String, String),
 }
 
 /// The part of JSONPath that kubectl's own columns use; `None` when it isn't understood.
@@ -171,6 +173,15 @@ pub fn steps(path: &str) -> Option<Vec<Step>> {
             let (n, r) = rest.strip_prefix('[')?.split_once(']')?;
             out.push(match n {
                 "*" => Step::All,
+                n if n.starts_with('?') => {
+                    let (key, want) = n
+                        .strip_prefix("?(@.")?
+                        .strip_suffix(')')?
+                        .split_once("==")?;
+                    let quoted = |q| want.trim().strip_prefix(q)?.strip_suffix(q);
+                    let want = quoted('"').or_else(|| quoted('\''))?;
+                    Step::Where(key.trim().into(), want.into())
+                }
                 n => Step::Nth(n.parse().ok()?),
             });
             rest = r;
@@ -185,6 +196,10 @@ pub fn pick<'a>(v: &'a Value, path: &[Step]) -> Vec<&'a Value> {
             .flat_map(|v| match step {
                 Step::Key(k) => v.get(k).into_iter().collect(),
                 Step::Nth(i) => v.get(i).into_iter().collect(),
+                Step::Where(k, want) => {
+                    let l = v.as_array().into_iter().flatten();
+                    l.filter(|x| x[k.as_str()] == want.as_str()).collect()
+                }
                 Step::All => match v {
                     Value::Array(l) => l.iter().collect(),
                     Value::Object(o) => o.values().collect(),
@@ -656,7 +671,18 @@ mod tests {
         assert_eq!(of(".spec.c[1].image"), "b");
         assert_eq!(of(".a['x.y/z']"), "2");
         assert_eq!(of(".none.of.it"), "");
-        for bad in ["", "spec", ".", ".a..b", ".a[", ".a[x]", "{.a}"] {
+        assert_eq!(of(".spec.c[?(@.image==\"b\")].image"), "b");
+        assert_eq!(of(".spec.c[?(@.image=='z')].image"), "");
+        for bad in [
+            "",
+            "spec",
+            ".",
+            ".a..b",
+            ".a[",
+            ".a[x]",
+            "{.a}",
+            ".a[?(@.b)]",
+        ] {
             assert!(steps(bad).is_none(), "{bad}");
         }
     }

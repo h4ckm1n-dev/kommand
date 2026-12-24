@@ -1,0 +1,62 @@
+name = "Vertical Pod Autoscaler"
+about = "What each application really needs, next to what is applied"
+every = 120
+
+[detect]
+kinds = ["verticalpodautoscalers.autoscaling.k8s.io"]
+
+[sources.vpas]
+kinds = ["verticalpodautoscalers.autoscaling.k8s.io"]
+[sources.containers]
+kinds = ["verticalpodautoscalers.autoscaling.k8s.io"]
+each = ".status.recommendation.containerRecommendations[*]"
+
+[[cards]]
+title = "Recommendations"
+from = "vpas"
+opens = "Containers"
+parts = [
+  { label = "ready", tone = "ok", when = { path = ".status.conditions[?(@.type=='RecommendationProvided')].status", is = ["True"] } },
+  { label = "not yet", tone = "warn", when = { path = ".status.conditions[?(@.type=='RecommendationProvided')].status", not = ["True"] } },
+]
+[[cards]]
+title = "Applied"
+from = "vpas"
+by = ".spec.updatePolicy.updateMode"
+tones = { Off = "dim", "*" = "ok" }
+opens = "Autoscalers"
+
+[[tables]]
+title = "Containers"
+from = "containers"
+sort = ["IN", "FOR", "CONTAINER"]
+empty = "No recommendation yet."
+columns = [
+  { name = "FOR", path = "^.spec.targetRef.name" },
+  { name = "CONTAINER", path = ".containerName" },
+  { name = "IN", path = "^.metadata.namespace" },
+  { name = "CPU", path = ".target.cpu" },
+  { name = "MEMORY", path = ".target.memory", as = "bytes" },
+  { name = "MEMORY FROM", path = ".lowerBound.memory", as = "bytes" },
+  { name = "TO", path = ".upperBound.memory", as = "bytes" },
+  { name = "MODE", path = "^.spec.updatePolicy.updateMode", no = "Auto" },
+]
+
+[[tables]]
+title = "Autoscalers"
+from = "vpas"
+sort = ["NAME"]
+columns = [
+  { name = "NAME", path = ".metadata.name" },
+  { name = "IN", path = ".metadata.namespace" },
+  { name = "FOR", path = ".spec.targetRef.name" },
+  { name = "MODE", path = ".spec.updatePolicy.updateMode", no = "Auto" },
+]
+[[tables.sections]]
+title = "Recommended"
+each = ".status.recommendation.containerRecommendations[*]"
+columns = [{ name = "CONTAINER", path = ".containerName" }, { name = "CPU", path = ".target.cpu" }, { name = "MEMORY", path = ".target.memory", as = "bytes" }, { name = "CPU TO", path = ".upperBound.cpu" }, { name = "MEMORY TO", path = ".upperBound.memory", as = "bytes" }]
+[[tables.sections]]
+title = "State"
+each = ".status.conditions[*]"
+columns = [{ name = "TYPE", path = ".type" }, { name = "IS", path = ".status" }, { name = "MESSAGE", path = ".message" }]

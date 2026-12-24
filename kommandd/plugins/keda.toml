@@ -1,0 +1,139 @@
+name = "KEDA"
+about = "What scales on events, what is paused, and which triggers can't be read"
+every = 30
+
+[detect]
+kinds = ["scaledobjects.keda.sh"]
+
+[sources.objects]
+kinds = ["scaledobjects.keda.sh"]
+[sources.jobs]
+kinds = ["scaledjobs.keda.sh"]
+[sources.logins]
+kinds = ["triggerauthentications.keda.sh", "clustertriggerauthentications.keda.sh"]
+
+[[cards]]
+title = "Scaled objects"
+from = "objects"
+opens = "Scaled objects"
+parts = [
+  { label = "ready", tone = "ok", when = { path = ".status.conditions[?(@.type=='Ready')].status", is = ["True"] } },
+  { label = "not ready", tone = "bad", when = { path = ".status.conditions[?(@.type=='Ready')].status", not = ["True"] } },
+  { label = "on their fallback", tone = "bad", when = { path = ".status.conditions[?(@.type=='Fallback')].status", is = ["True"] } },
+  { label = "paused", tone = "warn", when = { path = ".status.conditions[?(@.type=='Paused')].status", is = ["True"] } },
+  { label = "active", when = { path = ".status.conditions[?(@.type=='Active')].status", is = ["True"] } },
+]
+[[cards]]
+title = "Scaled jobs"
+from = "jobs"
+opens = "Scaled jobs"
+parts = [
+  { label = "ready", tone = "ok", when = { path = ".status.conditions[?(@.type=='Ready')].status", is = ["True"] } },
+  { label = "not ready", tone = "bad", when = { path = ".status.conditions[?(@.type=='Ready')].status", not = ["True"] } },
+  { label = "paused", tone = "warn", when = { path = ".metadata.annotations['autoscaling.keda.sh/paused']", is = ["true"] } },
+]
+
+[[tables]]
+title = "Scaled objects"
+from = "objects"
+sort = ["!READY", "!FALLBACK", "NAME"]
+empty = "No workload scales on events."
+columns = [
+  { name = "NAME", path = ".metadata.name" },
+  { name = "IN", path = ".metadata.namespace" },
+  { name = "READY", path = ".status.conditions[?(@.type=='Ready')].status", tones = { True = "ok", "*" = "bad" }, no = "not yet" },
+  { name = "ACTIVE", path = ".status.conditions[?(@.type=='Active')].status", tones = { True = "ok", "*" = "dim" } },
+  { name = "PAUSED", path = ".status.conditions[?(@.type=='Paused')].status", tones = { True = "warn", "*" = "dim" } },
+  { name = "FALLBACK", path = ".status.conditions[?(@.type=='Fallback')].status", tones = { True = "bad", "*" = "dim" } },
+  { name = "SCALES", path = ".spec.scaleTargetRef.name" },
+  { name = "ON", path = ".spec.triggers[*].type" },
+  { name = "LAST ACTIVE", path = ".status.lastActiveTime", as = "age" },
+]
+[[tables.sections]]
+title = "Scaled object"
+columns = [
+  { name = "Scales", path = ".status.scaleTargetKind | .spec.scaleTargetRef.kind", no = "Deployment" },
+  { name = "Replicas at least", path = ".spec.minReplicaCount", no = "0" },
+  { name = "Replicas at most", path = ".spec.maxReplicaCount", no = "100" },
+  { name = "Kept at, while paused", path = ".metadata.annotations['autoscaling.keda.sh/paused-replicas']" },
+  { name = "Replicas if a trigger can't be read", path = ".spec.fallback.replicas", no = "left as they are" },
+  { name = "Autoscaler it made", path = ".status.hpaName" },
+]
+[[tables.sections]]
+title = "Triggers"
+each = ".spec.triggers[*]"
+columns = [{ name = "TYPE", path = ".type" }, { name = "NAME", path = ".name" }, { name = "LOGIN", path = ".authenticationRef.name", no = "none" }]
+[[tables.sections]]
+title = "State"
+each = ".status.conditions[*]"
+columns = [{ name = "TYPE", path = ".type" }, { name = "IS", path = ".status" }, { name = "MESSAGE", path = ".message" }]
+
+# its Paused condition stays True after a resume (seen with KEDA 2.21): the annotation is what KEDA obeys
+[[tables]]
+title = "Scaled jobs"
+from = "jobs"
+sort = ["!READY", "NAME"]
+empty = "No job starts on events."
+columns = [
+  { name = "NAME", path = ".metadata.name" },
+  { name = "IN", path = ".metadata.namespace" },
+  { name = "READY", path = ".status.conditions[?(@.type=='Ready')].status", tones = { True = "ok", "*" = "bad" }, no = "not yet" },
+  { name = "ACTIVE", path = ".status.conditions[?(@.type=='Active')].status", tones = { True = "ok", "*" = "dim" } },
+  { name = "PAUSED", path = ".metadata.annotations['autoscaling.keda.sh/paused']", tones = { true = "warn" }, yes = "True", no = "False" },
+  { name = "ON", path = ".spec.triggers[*].type" },
+  { name = "LAST ACTIVE", path = ".status.lastActiveTime", as = "age" },
+]
+[[tables.sections]]
+title = "Scaled job"
+columns = [
+  { name = "Image", path = ".spec.jobTargetRef.template.spec.containers[*].image", as = "image" },
+  { name = "Jobs at most", path = ".spec.maxReplicaCount", no = "100" },
+  { name = "Looks every (seconds)", path = ".spec.pollingInterval", no = "30" },
+]
+[[tables.sections]]
+title = "State"
+each = ".status.conditions[*]"
+columns = [{ name = "TYPE", path = ".type" }, { name = "IS", path = ".status" }, { name = "MESSAGE", path = ".message" }]
+
+[[tables]]
+title = "Logins"
+from = "logins"
+sort = ["NAME"]
+empty = "No trigger needs to log in."
+columns = [
+  { name = "NAME", path = ".metadata.name" },
+  { name = "IN", path = ".metadata.namespace", no = "whole cluster" },
+  { name = "FROM SECRETS", path = ".spec.secretTargetRef[*].name" },
+  { name = "FROM THE CLOUD", path = ".spec.podIdentity.provider" },
+  { name = "USED BY", path = ".status.scaledobjects | .status.scaledjobs", no = "nothing" },
+]
+
+[[actions]]
+name = "Pause"
+key = "p"
+tag = "write"
+on = ["scaledobjects.keda.sh"]
+does = "KEDA leaves the number of replicas as it is until you resume. Events pile up if it is too low."
+refuse = [
+  { when = { path = ".metadata.annotations['autoscaling.keda.sh/paused']", is = ["true"] }, say = "It is already paused." },
+  { when = { path = ".metadata.annotations['autoscaling.keda.sh/paused-replicas']", there = true }, say = "It is already paused, at a fixed number of replicas." },
+]
+patch = { metadata = { annotations = { "autoscaling.keda.sh/paused" = "true" } } }
+
+[[actions]]
+name = "Pause the jobs"
+key = "p"
+tag = "write"
+on = ["scaledjobs.keda.sh"]
+does = "KEDA starts no new job until you resume."
+refuse = [{ when = { path = ".metadata.annotations['autoscaling.keda.sh/paused']", is = ["true"] }, say = "It is already paused." }]
+patch = { metadata = { annotations = { "autoscaling.keda.sh/paused" = "true" } } }
+
+[[actions]]
+name = "Resume"
+key = "r"
+tag = "write"
+on = ["scaledobjects.keda.sh", "scaledjobs.keda.sh"]
+does = "KEDA scales it again, from what its triggers say now."
+refuse = [{ when = { path = ".metadata.annotations['autoscaling.keda.sh/paused'] | .metadata.annotations['autoscaling.keda.sh/paused-replicas']", there = false }, say = "It is not paused." }]
+patch = { metadata = { annotations = { "autoscaling.keda.sh/paused" = "{null}", "autoscaling.keda.sh/paused-replicas" = "{null}" } } }

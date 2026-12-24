@@ -1,0 +1,258 @@
+name = "Argo CD"
+about = "What git deploys here, and how far the cluster is from it"
+every = 15
+
+[detect]
+kinds = ["applications.argoproj.io"]
+
+[sources.apps]
+kinds = ["applications.argoproj.io"]
+[sources.sets]
+kinds = ["applicationsets.argoproj.io"]
+[sources.projects]
+kinds = ["appprojects.argoproj.io"]
+
+[[cards]]
+title = "Health"
+from = "apps"
+by = ".status.health.status"
+tones = { Healthy = "ok", Progressing = "warn", Suspended = "dim", Degraded = "bad", Missing = "bad", "*" = "warn" }
+opens = "Applications"
+
+[[cards]]
+title = "Git"
+from = "apps"
+by = ".status.sync.status"
+tones = { Synced = "ok", OutOfSync = "warn", "*" = "warn" }
+opens = "Applications"
+
+[[cards]]
+title = "Syncs"
+from = "apps"
+opens = "Applications"
+parts = [
+  { label = "failed", tone = "bad", when = { path = ".status.operationState.phase", is = ["Failed", "Error"] } },
+  { label = "running", tone = "warn", when = { path = ".status.operationState.phase", is = ["Running", "Terminating"] } },
+  { label = "with a warning", tone = "warn", when = { path = ".status.conditions", there = true } },
+  { label = "automatic", when = { path = ".spec.syncPolicy.automated", there = true } },
+]
+
+[[tables]]
+title = "Applications"
+from = "apps"
+sort = ["!HEALTH", "!SYNC", "!LAST SYNC", "NAME"]
+empty = "No application."
+columns = [
+  { name = "NAME", path = ".metadata.name" },
+  { name = "HEALTH", path = ".status.health.status", tones = { Healthy = "ok", Suspended = "dim", Degraded = "bad", Missing = "bad", "*" = "warn" }, no = "Unknown" },
+  { name = "SYNC", path = ".status.sync.status", tones = { Synced = "ok", "*" = "warn" }, no = "Unknown" },
+  { name = "LAST SYNC", path = ".status.operationState.phase", tones = { Succeeded = "ok", Failed = "bad", Error = "bad", "*" = "warn" }, no = "never" },
+  { name = "WHEN", path = ".status.operationState.finishedAt", as = "age" },
+  { name = "MODE", path = ".spec.syncPolicy.automated", yes = "auto", no = "manual" },
+  { name = "TO", path = ".spec.destination.namespace" },
+]
+
+[[tables.sections]]
+title = "Deploys"
+columns = [
+  { name = "Repository", path = ".spec.source.repoURL | .spec.sources[*].repoURL" },
+  { name = "Path or chart", path = ".spec.source.path | .spec.source.chart | .spec.sources[*].path" },
+  { name = "Follows", path = ".spec.source.targetRevision | .spec.sources[*].targetRevision", no = "HEAD" },
+  { name = "Deployed commit", path = ".status.sync.revision | .status.sync.revisions[*]", as = "short" },
+  { name = "To", path = ".spec.destination.name | .spec.destination.server" },
+  { name = "Project", path = ".spec.project" },
+  { name = "Last sync said", path = ".status.operationState.message" },
+]
+[[tables.sections]]
+title = "Warnings of Argo CD"
+each = ".status.conditions[*]"
+columns = [{ name = "TYPE", path = ".type", tone = "warn" }, { name = "MESSAGE", path = ".message" }]
+[[tables.sections]]
+title = "Failed in the last sync"
+each = ".status.operationState.syncResult.resources[*]"
+only = { path = ".status", is = ["SyncFailed"] }
+columns = [{ name = "KIND", path = ".kind" }, { name = "NAME", path = ".name" }, { name = "WHY", path = ".message", tone = "bad" }]
+object = { kind = ".kind", group = ".group", namespace = ".namespace", name = ".name" }
+[[tables.sections]]
+title = "Objects"
+each = ".status.resources[*]"
+sort = ["!HEALTH", "!SYNC", "KIND", "NAME"]
+columns = [
+  { name = "KIND", path = ".kind" },
+  { name = "NAME", path = ".name" },
+  { name = "SYNC", path = ".status", tones = { Synced = "ok", "*" = "warn" } },
+  { name = "HEALTH", path = ".health.status", tones = { Healthy = "ok", Degraded = "bad", Missing = "bad", Suspended = "dim", "*" = "warn" } },
+  { name = "WHY", path = ".health.message" },
+]
+object = { kind = ".kind", group = ".group", namespace = ".namespace", name = ".name" }
+[[tables.sections]]
+title = "Deployments"
+each = ".status.history[*]"
+sort = ["-ID"]
+columns = [
+  { name = "ID", path = ".id" },
+  { name = "COMMIT", path = ".revision | .revisions[*]", as = "short" },
+  { name = "WHEN", path = ".deployedAt", as = "age" },
+  { name = "BY", path = ".initiatedBy.username", no = "automatic" },
+]
+
+[[tables]]
+title = "Repositories"
+from = "apps"
+group = ".spec.source.repoURL | .spec.sources[*].repoURL"
+sort = ["-NOT READ", "-NOT SYNCED", "REPOSITORY"]
+columns = [
+  { name = "REPOSITORY", path = ".spec.source.repoURL | .spec.sources[*].repoURL" },
+  { name = "APPLICATIONS", path = ".metadata.name", count = ["*"] },
+  { name = "NOT SYNCED", path = ".status.sync.status", count = ["OutOfSync"], tone = "warn" },
+  { name = "NOT READ", path = ".status.sync.status", count = ["Unknown"], tone = "bad" },
+]
+[[tables.sections]]
+title = "Its applications"
+sort = ["!SYNC", "NAME"]
+columns = [{ name = "NAME", path = ".metadata.name" }, { name = "SYNC", path = ".status.sync.status", tones = { Synced = "ok", "*" = "warn" } }, { name = "PATH", path = ".spec.source.path | .spec.source.chart" }]
+
+[[tables]]
+title = "ApplicationSets"
+from = "sets"
+sort = ["NAME"]
+empty = "No ApplicationSet: each application is declared by itself."
+columns = [
+  { name = "NAME", path = ".metadata.name" },
+  { name = "MAKES", path = ".spec.template.metadata.name" },
+  { name = "AGE", path = ".metadata.creationTimestamp", as = "age" },
+]
+[[tables.sections]]
+title = "State"
+each = ".status.conditions[*]"
+columns = [{ name = "TYPE", path = ".type" }, { name = "IS", path = ".status" }, { name = "MESSAGE", path = ".message" }]
+[[tables.sections]]
+title = "Its applications"
+each = ".status.resources[*]"
+sort = ["!HEALTH", "NAME"]
+columns = [{ name = "NAME", path = ".name" }, { name = "SYNC", path = ".status", tones = { Synced = "ok", "*" = "warn" } }, { name = "HEALTH", path = ".health.status", tones = { Healthy = "ok", Degraded = "bad", Missing = "bad", "*" = "warn" } }]
+object = { kind = ".kind", group = ".group", namespace = ".namespace", name = ".name" }
+
+[[tables]]
+title = "Projects"
+from = "projects"
+sort = ["NAME"]
+columns = [
+  { name = "NAME", path = ".metadata.name" },
+  { name = "REPOSITORIES", path = ".spec.sourceRepos[*]", tones = { "*" = "dim" } },
+  { name = "NAMESPACES", path = ".spec.destinations[*].namespace" },
+]
+[[tables.sections]]
+title = "What it allows"
+columns = [
+  { name = "About", path = ".spec.description" },
+  { name = "Repositories", path = ".spec.sourceRepos[*]" },
+  { name = "Cluster objects", path = ".spec.clusterResourceWhitelist[*].kind", no = "none" },
+]
+[[tables.sections]]
+title = "Where it may deploy"
+each = ".spec.destinations[*]"
+columns = [{ name = "NAMESPACE", path = ".namespace" }, { name = "CLUSTER", path = ".name | .server" }]
+[[tables.sections]]
+title = "When syncs are allowed or denied"
+each = ".spec.syncWindows[*]"
+columns = [{ name = "KIND", path = ".kind" }, { name = "SCHEDULE", path = ".schedule" }, { name = "FOR", path = ".duration" }, { name = "APPLICATIONS", path = ".applications[*]" }]
+
+# ---- actions: what `argocd app …` asks, written on the Application, with your own rights -----------
+
+[[actions]]
+name = "Sync"
+key = "s"
+tag = "write"
+on = ["applications.argoproj.io"]
+does = "Argo CD applies what git has now, commits made since its last comparison included."
+refuse = [{ when = { path = ".status.operationState.phase", is = ["Running", "Terminating"] }, say = "An operation is already running on this application." }, { when = { path = ".operation", there = true }, say = "An operation is already waiting on this application." }]
+options = [
+  { name = "prune", label = "Also delete what git no longer has" },
+  { name = "dry", label = "Only try: check it all, change nothing" },
+  { name = "force", label = "Delete and create again what can't be changed in place (cuts the service)" },
+  { name = "resources", label = "Objects to sync", pick = ".status.resources[*]", show = "{.kind} {.namespace}/{.name}", many = true, value = { group = "{.group}", kind = "{.kind}", namespace = "{.namespace}", name = "{.name}" } },
+]
+[actions.patch.operation]
+retry = "{.spec.syncPolicy.retry}"
+initiatedBy = { username = "kommand" }
+sync = { prune = "{prune}", dryRun = "{dry}", resources = "{resources}", syncOptions = "{.spec.syncPolicy.syncOptions}", syncStrategy = { hook = { force = "{force}" } } }
+
+[[actions]]
+name = "Refresh"
+key = "r"
+tag = "write"
+on = ["applications.argoproj.io"]
+does = "Argo CD compares with git again. With automatic sync, it deploys what has changed."
+patch = { metadata = { annotations = { "argocd.argoproj.io/refresh" = "normal" } } }
+
+[[actions]]
+name = "Hard refresh"
+key = "R"
+tag = "write"
+on = ["applications.argoproj.io"]
+does = "Argo CD forgets the manifests it keeps, builds them again from git, then compares. With automatic sync, it deploys what has changed."
+patch = { metadata = { annotations = { "argocd.argoproj.io/refresh" = "hard" } } }
+
+[[actions]]
+name = "Roll back"
+key = "u"
+tag = "danger"
+on = ["applications.argoproj.io"]
+does = "Argo CD deploys an earlier commit again. Git does not change: the application then reads OutOfSync, until git is put right too."
+refuse = [{ when = { path = ".spec.syncPolicy.automated", there = true }, say = "Automatic sync is on: it would undo the rollback at once. Turn it off first (M)." }, { when = { path = ".status.operationState.phase", is = ["Running", "Terminating"] }, say = "An operation is already running on this application." }]
+options = [
+  { name = "to", label = "Deployment to go back to", pick = ".status.history[*]", newest_last = true, show = "#{.id} · {.revision}{.revisions} · {.deployedAt}" },
+  { name = "prune", label = "Also delete what that commit doesn't have" },
+]
+[actions.patch.operation]
+initiatedBy = { username = "kommand" }
+sync = { revision = "{to.revision}", revisions = "{to.revisions}", source = "{to.source}", sources = "{to.sources}", prune = "{prune}", syncOptions = "{.spec.syncPolicy.syncOptions}", syncStrategy = { apply = {} } }
+
+[[actions]]
+name = "Stop the operation"
+key = "x"
+tag = "write"
+on = ["applications.argoproj.io"]
+does = "The sync under way stops where it is: what it applied stays."
+refuse = [{ when = { path = ".status.operationState.phase", not = ["Running"] }, say = "No operation is running on this application." }]
+patch = { status = { operationState = { phase = "Terminating" } } }
+
+[[actions]]
+name = "Automatic sync on"
+key = "A"
+tag = "write"
+on = ["applications.argoproj.io"]
+does = "From now on, Argo CD deploys each change of git by itself."
+options = [
+  { name = "prune", label = "Also delete what git no longer has" },
+  { name = "heal", label = "Undo changes made by hand on the cluster" },
+]
+patch = { spec = { syncPolicy = { automated = { enabled = true, prune = "{prune}", selfHeal = "{heal}" } } } }
+
+[[actions]]
+name = "Automatic sync off"
+key = "M"
+tag = "write"
+on = ["applications.argoproj.io"]
+does = "Changes of git wait for a sync by hand."
+refuse = [{ when = { path = ".spec.syncPolicy.automated", there = false }, say = "Automatic sync is already off." }]
+patch = { spec = { syncPolicy = { automated = "{null}" } } }
+
+[[actions]]
+name = "Delete with its objects"
+key = "D"
+tag = "danger"
+on = ["applications.argoproj.io"]
+does = "Deletes the application and everything it deployed, volumes included."
+add_finalizers = ["resources-finalizer.argocd.argoproj.io"]
+delete = true
+
+[[actions]]
+name = "Delete the application only"
+key = "X"
+tag = "danger"
+on = ["applications.argoproj.io"]
+does = "Argo CD forgets the application. What it deployed keeps running, managed by nobody."
+remove_finalizers = ["resources-finalizer.argocd.argoproj.io", "resources-finalizer.argocd.argoproj.io/background", "resources-finalizer.argocd.argoproj.io/foreground"]
+delete = true

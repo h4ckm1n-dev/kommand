@@ -18,7 +18,7 @@ import { props, closeOverlay, notify, run, setShared, checking } from "herdr";
 import { call, change } from "../api.js";
 import { parseReplicas, parsePorts } from "../logic/ops.js";
 import { parseTaint, parseImage, taintProblem } from "../logic/nodes.js";
-import { MAUVE, PEACH, RED, YELLOW, SIZE, theme, accented, keyCap } from "./look.js";
+import { MAUVE, PEACH, RED, YELLOW, SIZE, theme, mono, accented, keyCap } from "./look.js";
 import { keyOf } from "../logic/keys.js";
 import * as nav from "./nav.js";
 import { openRun } from "./run.js";
@@ -226,6 +226,7 @@ export function send(self, cx) {
       closeOverlay(p.overlay);
       notify({ level: "success", title: "Kommand", body: `http://127.0.0.1:${r.data?.local} → ${p.kind} ${p.name}:${r.data?.remote} (⇄ at the top to open or stop it)` });
     } else if (r.ok) {
+      if (p.touches) setShared(p.touches, Date.now()); // the page that asked reads again
       if (p.many) setShared("kommand.many", Date.now()); // the table takes its marks off
       closeOverlay(p.overlay);
       // sent before the check above answered: the warning comes with the result
@@ -279,8 +280,9 @@ export function render(self) {
     .children(self.lines.map((l) => div().text_size(SIZE.small).text_color(l.tone === "bad" ? RED : l.tone === "warn" ? YELLOW : t.muted).child(l.text)))
     .when(Boolean(self.going), (el) => el.child(div().text_color(YELLOW).child(`${self.going} Esc closes without stopping anything.`)))
     .when(Boolean(w.note), (el) => el.child(div().text_color(t.muted).child(w.note)))
-    .when(Boolean(p.lines?.length), (el) => el.child(v_flex().id("c-lines").max_h(104).flex_none().overflow_y_scrollbar()
-      .children(p.lines.map((l) => div().text_color(l.warn ? YELLOW : t.foreground).child(l.text)))))
+    .when(Boolean(p.lines?.length), (el) => el.child(v_flex().id("c-lines").max_h(p.action === "tool" ? 290 : 104).flex_none().overflow_y_scrollbar()
+      .children(p.lines.map((l) => div().text_color(l.warn ? YELLOW : l.code ? t.muted : t.foreground).when(Boolean(l.code), (el) => el.font_family(mono()).text_size(SIZE.small).pl(12)).child(l.code ? l.text.replace(/^ +/, (x) => "\u00a0".repeat(x.length)) : l.text)))))
+    .when(p.action === "tool" && (p.lines ?? []).reduce((n, l) => n + Math.ceil((l.text.length || 1) / 70), 0) > 14, (el) => el.child(div().id("c-more").text_size(SIZE.small).text_color(YELLOW).child("The change is longer than this box: scroll to read it all.")))
     .when(p.action === "debug", (el) => el.child(div().text_color(t.muted).child(DEBUG_NOTE[p.kind] ?? "")))
     .when(Boolean(self.info), (el) => el.child(div().text_color(t.muted).child(self.info)))
     .when(Boolean(self.warning), (el) => el.child(div().text_color(YELLOW).child(self.warning)))

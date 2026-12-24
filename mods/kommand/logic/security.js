@@ -1,8 +1,8 @@
 // Security, the pure parts (test/security.test.js): what a question about rights asks, and each section's
 // answer as one list to draw: [{id, text, note, tone, head, lines: [{text, tone}], objects: [{kind, res, namespace, name, detail}]}].
 
-export const SECTIONS = ["hygiene", "rights", "policies", "images"];
-export const NAMES = { hygiene: "Hygiene", rights: "Access", policies: "Policies", images: "Images" };
+export const SECTIONS = ["overview", "hygiene", "rights", "policies", "images"];
+export const NAMES = { overview: "Overview", hygiene: "Hygiene", rights: "Access", policies: "Policies", images: "Images" };
 export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const TONES = { high: "bad", medium: "warn", critical: "bad", low: null };
 

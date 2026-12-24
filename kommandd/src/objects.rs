@@ -167,12 +167,24 @@ pub(crate) async fn list_all(
     ns: &str,
     managed: bool,
 ) -> Result<Vec<serde_json::Value>, Response> {
+    list_kept(client, ar, ns, managed, 500, |v| v).await
+}
+
+/// The same, `limit` at a time, keeping of each object only what `keep` makes of it: some are 200 KB.
+pub(crate) async fn list_kept(
+    client: kube::Client,
+    ar: &kube::discovery::ApiResource,
+    ns: &str,
+    managed: bool,
+    limit: u32,
+    keep: impl Fn(serde_json::Value) -> serde_json::Value,
+) -> Result<Vec<serde_json::Value>, Response> {
     let api: Api<DynamicObject> = if ns.is_empty() {
         Api::all_with(client, ar)
     } else {
         Api::namespaced_with(client, ns, ar)
     };
-    let mut lp = kube::api::ListParams::default().limit(500);
+    let mut lp = kube::api::ListParams::default().limit(limit);
     let mut out = Vec::new();
     loop {
         let page = tokio::time::timeout(API_TIMEOUT, api.list(&lp))
@@ -195,7 +207,7 @@ pub(crate) async fn list_all(
             if !managed {
                 o.metadata.managed_fields = None;
             }
-            out.push(serde_json::to_value(o).unwrap_or_default());
+            out.push(keep(serde_json::to_value(o).unwrap_or_default()));
         }
         match page.metadata.continue_.filter(|c| !c.is_empty()) {
             Some(c) => lp = lp.continue_token(&c),

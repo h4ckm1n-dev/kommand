@@ -157,3 +157,5 @@ kubectl and helm must be given `{ctx}`, or the file is refused: they would act o
 ## The app's own files
 
 In `~/.config/kommand/`: `keys.json` for the `⌘` shortcuts, `settings.json` for fonts and theme, and `layouts/kommand.json` for the window. An update replaces that last one, except its opacity.
+
+The files in `~/.config/kommand/plugins/` add a page for a product of your cluster: see [plugins](plugins.md).

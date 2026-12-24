@@ -13,6 +13,7 @@
 | [Kommander](kommander.md) | Every command you can type in `⌘K` |
 | [Keyboard](keyboard.md) | Every key, page by page |
 | [Configuration](configuration.md) | Every option, with examples |
+| [Tools and plugins](plugins.md) | Pages for the products of your cluster, and how to add one |
 | [Comparison](compare.md) | k9s, Freelens, Radar |
 
 | Go deeper | |

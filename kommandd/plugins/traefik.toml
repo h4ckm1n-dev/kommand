@@ -1,0 +1,87 @@
+name = "Traefik"
+about = "The addresses Traefik answers for, and where each one goes"
+every = 60
+
+[detect]
+kinds = ["ingressroutes.traefik.io"]
+
+[sources.routes]
+kinds = ["ingressroutes.traefik.io"]
+[sources.rules]
+kinds = ["ingressroutes.traefik.io"]
+each = ".spec.routes[*]"
+[sources.streams]
+kinds = ["ingressroutetcps.traefik.io", "ingressrouteudps.traefik.io"]
+[sources.middlewares]
+kinds = ["middlewares.traefik.io", "middlewaretcps.traefik.io"]
+
+[[cards]]
+title = "Routes"
+from = "routes"
+opens = "Routes"
+parts = [
+  { label = "encrypted", tone = "ok", when = { path = ".spec.tls", there = true } },
+  { label = "not encrypted", tone = "warn", when = { path = ".spec.tls", there = false } },
+]
+[[cards]]
+title = "Rules"
+from = "rules"
+opens = "Rules"
+parts = [
+  { label = "with a middleware", when = { path = ".middlewares", there = true } },
+  { label = "without", when = { path = ".middlewares", there = false } },
+]
+
+[[tables]]
+title = "Rules"
+from = "rules"
+sort = ["IN", "MATCH"]
+empty = "No rule: Traefik's own routes are not used here."
+columns = [
+  { name = "MATCH", path = ".match" },
+  { name = "GOES TO", path = ".services[*].name" },
+  { name = "PORT", path = ".services[*].port" },
+  { name = "THROUGH", path = ".middlewares[*].name" },
+  { name = "TLS", path = "^.spec.tls", yes = "yes", no = "no" },
+  { name = "IN", path = "^.metadata.namespace" },
+]
+
+[[tables]]
+title = "Routes"
+from = "routes"
+sort = ["NAME"]
+empty = "No IngressRoute."
+columns = [
+  { name = "NAME", path = ".metadata.name" },
+  { name = "IN", path = ".metadata.namespace" },
+  { name = "LISTENS ON", path = ".spec.entryPoints[*]", no = "all" },
+  { name = "TLS", path = ".spec.tls", yes = "yes", no = "no" },
+]
+[[tables.sections]]
+title = "Its rules"
+each = ".spec.routes[*]"
+columns = [{ name = "MATCH", path = ".match" }, { name = "GOES TO", path = ".services[*].name" }, { name = "PORT", path = ".services[*].port" }, { name = "THROUGH", path = ".middlewares[*].name" }]
+[[tables.sections]]
+title = "Certificate"
+columns = [{ name = "Secret", path = ".spec.tls.secretName" }, { name = "Resolver", path = ".spec.tls.certResolver" }]
+
+[[tables]]
+title = "TCP and UDP"
+from = "streams"
+sort = ["NAME"]
+empty = "No TCP or UDP route."
+columns = [{ name = "NAME", path = ".metadata.name" }, { name = "KIND", path = ".kind" }, { name = "IN", path = ".metadata.namespace" }, { name = "LISTENS ON", path = ".spec.entryPoints[*]" }, { name = "GOES TO", path = ".spec.routes[*].services[*].name" }]
+
+[[tables]]
+title = "Middlewares"
+from = "middlewares"
+sort = ["NAME"]
+empty = "No middleware."
+columns = [
+  { name = "NAME", path = ".metadata.name" },
+  { name = "IN", path = ".metadata.namespace" },
+  { name = "REDIRECTS TO", path = ".spec.redirectScheme.scheme | .spec.redirectRegex.replacement" },
+  { name = "ASKS FOR", path = ".spec.basicAuth.secret | .spec.forwardAuth.address" },
+  { name = "AT MOST/S", path = ".spec.rateLimit.average" },
+  { name = "ONLY FROM", path = ".spec.ipAllowList.sourceRange[*] | .spec.ipWhiteList.sourceRange[*]" },
+]

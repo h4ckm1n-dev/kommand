@@ -2,11 +2,15 @@
 //! included. Built from the raw API resource lists because kube's `Discovery`
 //! drops `shortNames`, which `find` needs (`po`, `deploy`).
 
-use anyhow::Result;
-use k8s_openapi::apimachinery::pkg::apis::meta::v1::APIResourceList;
+use std::time::Duration;
+
+use anyhow::{anyhow, Result};
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::{
+    APIGroup, APIResourceList, GroupVersionForDiscovery,
+};
 use serde::Serialize;
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
 pub struct ResourceInfo {
     /// `v1/pods` for the core group, `apps/v1/deployments` otherwise.
     pub id: String,
@@ -68,9 +72,25 @@ pub fn from_resource_list(group: &str, version: &str, list: &APIResourceList) ->
         .collect()
 }
 
-/// Query the cluster: core group plus the preferred version of every API group.
+/// The preferred version first; a group may serve some kinds in another one only.
+fn versions(g: &APIGroup) -> impl Iterator<Item = &GroupVersionForDiscovery> {
+    let first = g.preferred_version.as_ref();
+    let others = g
+        .versions
+        .iter()
+        .filter(move |v| first.is_none_or(|f| f.version != v.version));
+    first.into_iter().chain(others)
+}
+
+/// How long one API group may take to say its kinds. Well under what the whole discovery may take: one that
+/// is down (metrics-server, KEDA's…) then costs its own kinds, not the cluster.
+const GROUP_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
+
+/// Query the cluster: core group plus every API group, each kind in the group's preferred version, or in
+/// the first other one that has it.
 /// Core group sorts first so `find` prefers it on ambiguous names (`events`).
-pub async fn list(client: &kube::Client) -> Result<Vec<ResourceInfo>> {
+/// Then the groups that did not answer: their kinds are missing, not absent.
+pub async fn list(client: &kube::Client) -> Result<(Vec<ResourceInfo>, Vec<String>)> {
     let core = client.list_core_api_versions().await?;
     let groups = client.list_api_groups().await?;
 
@@ -84,43 +104,50 @@ pub async fn list(client: &kube::Client) -> Result<Vec<ResourceInfo>> {
         targets.push((String::new(), v.clone()));
     }
     for g in &groups.groups {
-        let ver = g
-            .preferred_version
-            .as_ref()
-            .or(g.versions.first())
-            .map(|v| v.version.clone());
-        if let Some(ver) = ver {
-            targets.push((g.name.clone(), ver));
-        }
+        targets.extend(versions(g).map(|v| (g.name.clone(), v.version.clone())));
     }
 
     let fetched = futures::future::join_all(targets.iter().map(|(group, ver)| async move {
         let res = if group.is_empty() {
-            client.list_core_api_resources(ver).await
-        } else {
             client
-                .list_api_group_resources(&format!("{group}/{ver}"))
+                .list_core_api_resources(ver)
                 .await
+                .map_err(Into::into)
+        } else {
+            let of = format!("{group}/{ver}");
+            match tokio::time::timeout(GROUP_TIMEOUT, client.list_api_group_resources(&of)).await {
+                Ok(r) => r.map_err(Into::into),
+                Err(_) => Err(anyhow!("no answer in {GROUP_TIMEOUT:?}")),
+            }
         };
         (group, ver, res)
     }))
     .await;
 
-    let mut out = Vec::new();
+    let (mut out, mut silent): (Vec<ResourceInfo>, Vec<String>) = Default::default();
     for (group, ver, res) in fetched {
         match res {
-            Ok(l) => out.extend(from_resource_list(group, ver, &l)),
+            Ok(l) => {
+                let mut l = from_resource_list(group, ver, &l);
+                l.retain(|r| {
+                    !out.iter()
+                        .any(|o| o.group == r.group && o.plural == r.plural)
+                });
+                out.extend(l);
+            }
             // An aggregated API that is down (metrics-server...) must not hide the rest.
             Err(e) if !group.is_empty() => {
-                tracing::warn!(group = %group, error = %e, "discovery: group skipped")
+                tracing::warn!(group = %group, error = %e, "discovery: group skipped");
+                silent.push(group.clone());
             }
-            Err(e) => return Err(e.into()),
+            Err(e) => return Err(e),
         }
     }
     out.sort_by(|a, b| {
         (!a.group.is_empty(), &a.group, &a.plural).cmp(&(!b.group.is_empty(), &b.group, &b.plural))
     });
-    Ok(out)
+    silent.dedup();
+    Ok((out, silent))
 }
 
 /// One kind of an API group, asked directly: `None` only when the cluster says it has none.
@@ -134,15 +161,16 @@ pub async fn find_kind(
     let Some(g) = groups.groups.iter().find(|g| g.name == group) else {
         return Ok(None);
     };
-    let Some(v) = g.preferred_version.as_ref().or(g.versions.first()) else {
-        return Ok(None);
-    };
-    let l = client
-        .list_api_group_resources(&format!("{group}/{}", v.version))
-        .await?;
-    Ok(from_resource_list(group, &v.version, &l)
-        .into_iter()
-        .find(|r| r.kind == kind))
+    for v in versions(g) {
+        let l = client
+            .list_api_group_resources(&format!("{group}/{}", v.version))
+            .await?;
+        let mut all = from_resource_list(group, &v.version, &l).into_iter();
+        if let Some(r) = all.find(|r| r.kind == kind) {
+            return Ok(Some(r));
+        }
+    }
+    Ok(None)
 }
 
 /// Resolve `po`, `pods`, `Pod`, `deploy`, `certificates.cert-manager.io` or a
@@ -171,6 +199,49 @@ pub fn find<'a>(list: &'a [ResourceInfo], query: &str) -> Option<&'a ResourceInf
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An aggregated API that is down answers 503, which the client retries, or nothing at all.
+    #[tokio::test]
+    async fn a_dead_group_neither_hides_nor_delays_the_others() {
+        use axum::{http::StatusCode, routing::get, Json, Router};
+        let v = |g: &str| serde_json::json!({"groupVersion": format!("{g}/v1"), "version": "v1"});
+        let group =
+            |g: &str| serde_json::json!({"name": g, "versions": [v(g)], "preferredVersion": v(g)});
+        let groups = serde_json::json!({"kind": "APIGroupList", "groups": [group("down.io"), group("mute.io"), group("up.io")]});
+        let list = |g: &str, plural: &str, kind: &str| {
+            serde_json::json!({"kind": "APIResourceList", "groupVersion": g, "resources": [
+            {"name": plural, "singularName": "", "namespaced": true, "kind": kind, "verbs": ["get", "list", "watch"]}]})
+        };
+        let (up, core) = (
+            list("up.io/v1", "things", "Thing"),
+            list("v1", "pods", "Pod"),
+        );
+        let versions = serde_json::json!({"kind": "APIVersions", "versions": ["v1"], "serverAddressByClientCIDRs": []});
+        let app = Router::new()
+            .route("/api", get(move || async move { Json(versions) }))
+            .route("/api/v1", get(move || async move { Json(core) }))
+            .route("/apis", get(move || async move { Json(groups) }))
+            .route("/apis/up.io/v1", get(move || async move { Json(up) }))
+            .route(
+                "/apis/down.io/v1",
+                get(|| async { StatusCode::SERVICE_UNAVAILABLE }),
+            )
+            .route(
+                "/apis/mute.io/v1",
+                get(|| async { std::future::pending::<StatusCode>().await }),
+            );
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await });
+        let mut cfg = kube::Config::new(url.parse().unwrap());
+        cfg.default_retry = true;
+        let c = kube::Client::try_from(cfg).unwrap();
+        let found = tokio::time::timeout(GROUP_TIMEOUT * 2, super::list(&c));
+        let (found, silent) = found.await.expect("not held back by a dead group").unwrap();
+        let plurals: Vec<&str> = found.iter().map(|r| r.plural.as_str()).collect();
+        assert_eq!(plurals, ["pods", "things"]);
+        assert_eq!(silent, ["down.io", "mute.io"]);
+    }
 
     #[tokio::test]
     async fn a_group_that_fails_to_answer_is_an_error_not_an_absent_kind() {
@@ -203,6 +274,46 @@ mod tests {
         assert!(find_kind(&c, "up.io", "Other").await.unwrap().is_none());
         assert!(find_kind(&c, "none.io", "Thing").await.unwrap().is_none());
         assert!(find_kind(&c, "down.io", "Thing").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_kind_missing_from_the_preferred_version_is_listed_in_its_own_once() {
+        use axum::{routing::get, Json, Router};
+        let v = |v: &str| serde_json::json!({"groupVersion": format!("up.io/{v}"), "version": v});
+        let groups = serde_json::json!({"kind": "APIGroupList", "groups": [
+            {"name": "up.io", "versions": [v("v1beta1"), v("v1")], "preferredVersion": v("v1")}]});
+        let list = |v: &str, names: &[&str]| {
+            let l: Vec<_> = names.iter().map(|n| serde_json::json!({"name": n, "singularName": "", "namespaced": true, "kind": n, "verbs": ["list", "watch"]})).collect();
+            serde_json::json!({"kind": "APIResourceList", "groupVersion": v, "resources": l})
+        };
+        let answers = [
+            (
+                "/api",
+                serde_json::json!({"kind": "APIVersions", "versions": ["v1"], "serverAddressByClientCIDRs": []}),
+            ),
+            ("/api/v1", list("v1", &["pods"])),
+            ("/apis", groups),
+            ("/apis/up.io/v1", list("up.io/v1", &["logs"])),
+            (
+                "/apis/up.io/v1beta1",
+                list("up.io/v1beta1", &["logs", "rules"]),
+            ),
+        ];
+        let app = answers.into_iter().fold(Router::new(), |r, (path, a)| {
+            r.route(path, get(move || async move { Json(a) }))
+        });
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await });
+        let c = kube::Client::try_from(kube::Config::new(url.parse().unwrap())).unwrap();
+        let ids: Vec<String> = super::list(&c)
+            .await
+            .unwrap()
+            .0
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
+        assert_eq!(ids, ["v1/pods", "up.io/v1/logs", "up.io/v1beta1/rules"]);
     }
 
     fn ri(group: &str, version: &str, kind: &str, plural: &str, short: &[&str]) -> ResourceInfo {

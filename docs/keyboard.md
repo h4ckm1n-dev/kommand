@@ -10,6 +10,7 @@
 | `ga` | Applications | `gs` | Security |
 | `gc` | Timeline | `gl` | Logs |
 | `gr` | Resources | `gx` | Terminal |
+| `ge` | Tools of this cluster | | |
 | `gp` | Port-forwards | `gn` | Choose a namespace |
 | `gb` `gB` | Previous page, forward again | `gt` `gT` | Next, previous tab |
 
@@ -79,13 +80,15 @@ In Resources, and on an application's objects. Triage has the reading keys (`↵
 
 **Triage:** `c` copies a prompt to fix it, `r` the raw status, `gd` goes to the cause, `h` to the change before it.
 
-**Applications:** `→` goes into the objects, `←` back; `l` logs, `ctrl-r` restarts all, `ctrl-s` syncs with Argo CD.
+**Applications:** `→` goes into the objects, `←` back; `l` logs, `ctrl-r` restarts all, `ctrl-s` syncs with Argo CD, `z` shows those with nothing running.
 
 **Timeline:** `↑` `↓` choose the application, `←` `→` the change before or after, `z` goes back to the state before it, `=` compares two moments, `D` shows the differences from git, `-` `+` change the period.
 
 **Helm:** `→` revisions, `↵` manifest, `ctrl-v` values, `=` differences, `e` upgrade, `u` roll back, `ctrl-d` uninstall, `ctrl-g` refresh.
 
-**Security:** `1` hygiene, `2` access, `3` policies, `4` images; `/` asks a question such as `get secrets`.
+**Tools:** `1` to `9` choose a table, `/` filters it, `→` goes into the detail, `↵` opens the object; the letters next to an object's name act on it, after a confirmation. In an action's options, `x` ticks and `a` takes all or none.
+
+**Security:** `1` overview, `2` hygiene, `3` access, `4` policies, `5` images; `/` asks a question such as `get secrets`.
 
 ## Logs
 

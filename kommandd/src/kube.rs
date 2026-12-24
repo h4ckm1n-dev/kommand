@@ -19,6 +19,8 @@ pub const PROBE_TTL: Duration = Duration::from_secs(10);
 /// blackholed cluster to the 20 s discovery cap; a refused port fails at once.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 pub const DISCOVERY_TTL: Duration = Duration::from_secs(300);
+/// When a group did not answer, it is asked again sooner.
+const PARTIAL_TTL: Duration = Duration::from_secs(60);
 pub const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -46,6 +48,8 @@ pub struct Kube {
     /// With what tells one server from another: its address and certificate authority.
     clients: Mutex<HashMap<String, (kube::Client, String)>>,
     resources: ResourceCache,
+    /// Per context, the API groups that did not answer the last discovery.
+    silent: Mutex<HashMap<String, Vec<String>>>,
     probes: Mutex<HashMap<String, Probed>>,
     probe_ttl: Duration,
 }
@@ -90,6 +94,7 @@ impl Kube {
             kubeconfig: RwLock::new(kubeconfig),
             clients: Mutex::new(HashMap::new()),
             resources: Mutex::new(HashMap::new()),
+            silent: Mutex::new(HashMap::new()),
             probes: Mutex::new(HashMap::new()),
             probe_ttl: PROBE_TTL,
         }
@@ -195,21 +200,30 @@ impl Kube {
     pub async fn resources(&self, ctx: &str, refresh: bool) -> Result<Arc<Vec<ResourceInfo>>> {
         if !refresh {
             if let Some((at, l)) = self.resources.lock().unwrap().get(ctx) {
-                if at.elapsed() < DISCOVERY_TTL {
+                let whole = self.silent(ctx).is_empty();
+                if at.elapsed() < if whole { DISCOVERY_TTL } else { PARTIAL_TTL } {
                     return Ok(l.clone());
                 }
             }
         }
-        let client = self.client(ctx).await?;
-        let list = tokio::time::timeout(DISCOVERY_TIMEOUT, discovery::list(&client))
+        // one API that is down answers 503: retried, it would take the whole cluster with it
+        let client = self.client_once(ctx).await?;
+        let (list, silent) = tokio::time::timeout(DISCOVERY_TIMEOUT, discovery::list(&client))
             .await
             .map_err(|_| anyhow!("timed out while discovering the API"))??;
+        self.silent.lock().unwrap().insert(ctx.to_string(), silent);
         let list = Arc::new(list);
         self.resources
             .lock()
             .unwrap()
             .insert(ctx.to_string(), (Instant::now(), list.clone()));
         Ok(list)
+    }
+
+    /// The API groups that did not answer when the kinds were read: what they hold is unknown, not absent.
+    pub fn silent(&self, ctx: &str) -> Vec<String> {
+        let l = self.silent.lock().unwrap();
+        l.get(ctx).cloned().unwrap_or_default()
     }
 
     /// A context's status for `/v1/clusters`, without making the caller wait on

@@ -1,0 +1,166 @@
+name = "Argo Rollouts"
+about = "Deployments made step by step: where each one is, and what it waits for"
+every = 5
+
+[detect]
+kinds = ["rollouts.argoproj.io"]
+
+[sources.rollouts]
+kinds = ["rollouts.argoproj.io"]
+[sources.analyses]
+kinds = ["analysisruns.argoproj.io"]
+
+[[cards]]
+title = "Rollouts"
+from = "rollouts"
+by = ".status.phase"
+tones = { Healthy = "ok", Degraded = "bad", Paused = "warn", Progressing = "warn", "*" = "warn" }
+opens = "Rollouts"
+[[cards]]
+title = "Analyses"
+from = "analyses"
+by = ".status.phase"
+tones = { Successful = "ok", Failed = "bad", Error = "bad", "*" = "warn" }
+opens = "Analyses"
+
+[[tables]]
+title = "Rollouts"
+from = "rollouts"
+sort = ["!STATE", "NAME"]
+empty = "No Rollout."
+columns = [
+  { name = "NAME", path = ".metadata.name" },
+  { name = "IN", path = ".metadata.namespace" },
+  { name = "STATE", path = ".status.phase", tones = { Healthy = "ok", Degraded = "bad", "*" = "warn" }, no = "unknown" },
+  { name = "WAITS FOR", path = ".status.pauseConditions[*].reason" },
+  { name = "STEPS DONE", path = ".status.currentStepIndex" },
+  { name = "% NEW", path = ".status.canary.weights.canary.weight" },
+  { name = "READY", path = ".status.readyReplicas", no = "0" },
+  { name = "OF", path = ".spec.replicas", no = "1" },
+  { name = "NEW", path = ".status.updatedReplicas", no = "0" },
+]
+[[tables.sections]]
+title = "Rollout"
+columns = [
+  { name = "State", path = ".status.message" },
+  { name = "Image", path = ".spec.template.spec.containers[*].image", as = "image" },
+  { name = "Pods come from", path = ".spec.workloadRef.name" },
+  { name = "Stopped", path = ".status.abortedAt", as = "age" },
+  { name = "Stable version", path = ".status.stableRS" },
+  { name = "New version", path = ".status.currentPodHash" },
+  { name = "Live Service", path = ".spec.strategy.blueGreen.activeService | .spec.strategy.canary.stableService" },
+  { name = "Preview Service", path = ".spec.strategy.blueGreen.previewService | .spec.strategy.canary.canaryService" },
+]
+[[tables.sections]]
+title = "Steps"
+each = ".spec.strategy.canary.steps[*]"
+columns = [
+  { name = "% NEW", path = ".setWeight" },
+  { name = "WAIT", path = ".pause", yes = "yes" },
+  { name = "FOR", path = ".pause.duration" },
+  { name = "ANALYSIS", path = ".analysis.templates[*].templateName" },
+]
+[[tables.sections]]
+title = "Conditions"
+each = ".status.conditions[*]"
+columns = [{ name = "TYPE", path = ".type" }, { name = "IS", path = ".status" }, { name = "MESSAGE", path = ".message" }]
+
+[[tables]]
+title = "Analyses"
+from = "analyses"
+sort = ["-STARTED", "NAME"]
+empty = "No analysis was run."
+columns = [
+  { name = "NAME", path = ".metadata.name" },
+  { name = "IN", path = ".metadata.namespace" },
+  { name = "STATE", path = ".status.phase", tones = { Successful = "ok", Failed = "bad", Error = "bad", "*" = "warn" }, no = "waiting" },
+  { name = "STARTED", path = ".status.startedAt", as = "age" },
+]
+[[tables.sections]]
+title = "Analysis"
+columns = [{ name = "State", path = ".status.message" }]
+[[tables.sections]]
+title = "Measures"
+each = ".status.metricResults[*]"
+columns = [
+  { name = "NAME", path = ".name" },
+  { name = "STATE", path = ".phase", tones = { Successful = "ok", Failed = "bad", Error = "bad", "*" = "warn" } },
+  { name = "GOOD", path = ".successful", no = "0" },
+  { name = "BAD", path = ".failed", tone = "bad", no = "0" },
+  { name = "WHY", path = ".message" },
+]
+
+# ---- actions: what `kubectl argo rollouts …` sends ------------------------------------------------
+
+[[actions]]
+name = "Promote"
+key = "s"
+tag = "danger"
+on = ["rollouts.argoproj.io"]
+does = "Ends the wait. A canary goes on to its next step, or sends everybody to the new version after the last one. A blue-green sends everybody to it at once."
+refuse = [
+  { when = { path = ".spec.paused", is = ["true"] }, say = "It was paused by hand: resume it first (r)." },
+  { when = { path = ".status.pauseConditions", there = false }, say = "It is not waiting for anybody." },
+  { when = { path = ".status.canary.currentStepAnalysisRunStatus.status | .status.canary.currentBackgroundAnalysisRunStatus.status", is = ["Inconclusive"] }, say = "Its analysis could not conclude: promote it fully (F) or stop it (x)." },
+]
+status = { pauseConditions = "{null}" }
+
+[[actions]]
+name = "Promote fully"
+key = "F"
+tag = "danger"
+on = ["rollouts.argoproj.io"]
+does = "Sends everybody to the new version now. The steps, waits and analyses that are left are skipped."
+refuse = [
+  { when = { path = ".spec.paused", is = ["true"] }, say = "It was paused by hand: resume it first (r)." },
+  { when = { path = ".status.phase", is = ["Healthy"] }, say = "The new version already has everybody." },
+  { when = { path = ".status.abort", is = ["true"] }, say = "It was stopped: try again first (t)." },
+]
+status = { promoteFull = true }
+
+[[actions]]
+name = "Stop and go back"
+key = "x"
+tag = "danger"
+on = ["rollouts.argoproj.io"]
+does = "Everybody goes back to the stable version. The Rollout then reads Degraded until the new version is tried again or replaced."
+refuse = [
+  { when = { path = ".status.abort", is = ["true"] }, say = "It is already stopped." },
+  { when = { path = ".status.phase", is = ["Healthy"] }, say = "No new version is being deployed." },
+]
+status = { abort = true }
+
+[[actions]]
+name = "Try again"
+key = "t"
+tag = "danger"
+on = ["rollouts.argoproj.io"]
+does = "Deploys the new version again, from its first step."
+refuse = [{ when = { path = ".status.abort", not = ["true"] }, say = "It was not stopped." }]
+status = { abort = false }
+
+[[actions]]
+name = "Pause"
+key = "p"
+tag = "write"
+on = ["rollouts.argoproj.io"]
+does = "The rollout stays where it is until you resume."
+refuse = [{ when = { path = ".spec.paused", is = ["true"] }, say = "It is already paused." }]
+patch = { spec = { paused = true } }
+
+[[actions]]
+name = "Resume"
+key = "r"
+tag = "write"
+on = ["rollouts.argoproj.io"]
+does = "The rollout goes on from where it was."
+refuse = [{ when = { path = ".spec.paused", not = ["true"] }, say = "It was not paused by hand. To end a wait of its own steps, promote it (s)." }]
+patch = { spec = { paused = false } }
+
+[[actions]]
+name = "Restart the pods"
+key = "R"
+tag = "write"
+on = ["rollouts.argoproj.io"]
+does = "Every pod is replaced by a new one of the same version, a few at a time."
+patch = { spec = { restartAt = "{now}" } }

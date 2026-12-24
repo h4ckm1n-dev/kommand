@@ -1,0 +1,40 @@
+name = "Falco"
+about = "What Falco saw programs do in the last 24 hours, from its own logs"
+area = "security"
+every = 60
+
+[detect]
+pods = "app.kubernetes.io/name=falco"
+
+[sources.events]
+logs = "app.kubernetes.io/name=falco"
+container = "falco"
+
+[[cards]]
+title = "Events of the last 24 h"
+from = "events"
+by = ".priority"
+opens = "Rules"
+tones = { Emergency = "bad", Alert = "bad", Critical = "bad", Error = "bad", Warning = "warn", "*" = "dim" }
+
+[[tables]]
+title = "Rules"
+from = "events"
+group = ".rule"
+sort = ["!PRIORITY", "-EVENTS", "RULE"]
+empty = "No event in the last 24 hours."
+columns = [
+  { name = "RULE", path = ".rule" },
+  { name = "PRIORITY", path = ".priority", tones = { Emergency = "bad", Alert = "bad", Critical = "bad", Error = "bad", Warning = "warn", "*" = "dim" } },
+  { name = "EVENTS", path = ".rule", count = ["*"] },
+  { name = "LAST", path = ".time", as = "age" },
+]
+[[tables.sections]]
+title = "Its last events"
+sort = ["-WHEN"]
+columns = [
+  { name = "WHEN", path = ".time", as = "age" },
+  { name = "WHERE", path = ".output_fields['k8s.pod.name'] | .output_fields['container.name'] | .hostname | .pod.node" },
+  { name = "PROCESS", path = ".output_fields['proc.name']" },
+  { name = "WHAT", path = ".output" },
+]

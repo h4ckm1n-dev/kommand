@@ -4,7 +4,10 @@
 //! The same session watches what the application model needs (`crate::apps`) and
 //! answers `/v1/apps` on its own `rev`. A session opens on the first request and stops after `IDLE` without one.
 
+pub mod cron;
 pub mod rules;
+pub mod tools;
+mod upkeep;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -116,9 +119,6 @@ const NODE: usize = 1;
 const JOB: usize = 2;
 const CERT: usize = 3;
 const APP: usize = 4;
-/// The first ones feed the rules; the rest only the application model, so a
-/// refused Service watch is no news for Triage.
-const TRIAGE_KINDS: usize = 5;
 const DEPLOY: usize = 5;
 const STATEFUL: usize = 6;
 const DAEMON: usize = 7;
@@ -128,6 +128,10 @@ const INGRESS: usize = 10;
 const CLAIM: usize = 11;
 const TRAEFIK: usize = 12;
 const HTTPROUTE: usize = 13;
+/// What Triage says it checked: all that its rules look at. One stays quiet when what it needs can't be read.
+const TRIAGE: std::ops::Range<usize> = 0..APP_KINDS;
+/// What a route leads to: one not read, and every route would seem to lead nowhere.
+const BEHIND: [usize; 5] = [POD, DEPLOY, STATEFUL, DAEMON, SERVICE];
 /// Without these the applications would be wrong (other groups, all healthy), not just short of a
 /// layer: they are waited for as long as they fail. The others then show as a note.
 const NEEDED: [usize; 6] = [POD, APP, DEPLOY, STATEFUL, DAEMON, CRON];
@@ -240,6 +244,8 @@ pub struct Inner {
     rev: watch::Sender<u64>,
     apps_rev: watch::Sender<u64>,
     changed: Notify,
+    /// What the cluster's own tools say.
+    found: RwLock<Arc<tools::Found>>,
     /// First time each incident id was seen, for incidents the cluster gives no start time.
     first_seen: Mutex<HashMap<String, (i64, bool)>>,
     pub metrics: Metrics,
@@ -289,6 +295,7 @@ impl Inner {
             rev: watch::channel(base).0,
             apps_rev: watch::channel(base).0,
             changed: Notify::new(),
+            found: RwLock::default(),
             first_seen: Mutex::new(HashMap::new()),
             metrics: Metrics::default(),
             recorder: None,
@@ -406,22 +413,40 @@ impl Inner {
     /// Re-run the rules; bump `rev` if anything a client sees changed.
     pub fn recompute(&self, now: i64) {
         // before the stores: a source marked read here has its objects in what follows
-        let sources = self.sources.lock().unwrap().clone();
+        let mut sources = self.sources.lock().unwrap().clone();
+        let found = self.found.read().unwrap().clone();
+        let routed = BEHIND.iter().all(|i| sources[*i].state == SourceState::Ok);
+        sources.extend(found.sources.iter().cloned());
         let pods = self.stores.pods.read().unwrap();
         let nodes = self.stores.nodes.read().unwrap();
         let jobs = self.stores.jobs.read().unwrap();
         let certs = self.stores.certs.read().unwrap();
         let apps = self.stores.apps.read().unwrap();
-        let mut incidents = rules::evaluate(
-            &Snapshot {
-                pods: pods.values().collect(),
-                nodes: nodes.values().collect(),
-                jobs: jobs.values().collect(),
-                certificates: certs.values().collect(),
-                applications: apps.values().collect(),
-            },
-            now,
-        );
+        let mut incidents = {
+            // let go before `model`, which reads the same stores
+            let s = &self.stores;
+            let w = [&s.deployments, &s.statefulsets, &s.daemonsets, &s.cronjobs]
+                .map(|x| x.read().unwrap());
+            let r = [&s.ingresses, &s.traefik, &s.httproutes].map(|x| x.read().unwrap());
+            let services = s.services.read().unwrap();
+            let claims = s.claims.read().unwrap();
+            let routes = r.iter().flat_map(|m| m.values());
+            rules::evaluate(
+                &Snapshot {
+                    pods: pods.values().collect(),
+                    nodes: nodes.values().collect(),
+                    jobs: jobs.values().collect(),
+                    certificates: certs.values().collect(),
+                    applications: apps.values().collect(),
+                    workloads: w.iter().flat_map(|m| m.values()).collect(),
+                    services: services.values().collect(),
+                    routes: routes.filter(|_| routed).collect(),
+                    claims: claims.values().collect(),
+                    found,
+                },
+                now,
+            )
+        };
         let mut pods_per_ns: HashMap<String, usize> = HashMap::new();
         for p in pods.values() {
             *pods_per_ns
@@ -461,6 +486,29 @@ impl Inner {
             v.rev += 1;
             self.rev.send_replace(v.rev);
         }
+    }
+
+    fn nodes_and_services_settled(&self) -> bool {
+        let s = self.sources.lock().unwrap();
+        s[NODE].settled && s[SERVICE].settled
+    }
+
+    /// The nodes to ask for their disks, and where alerts can be read.
+    fn tool_places(&self) -> (Vec<String>, Vec<(tools::Speaks, String)>) {
+        let nodes = self.stores.nodes.read().unwrap();
+        let services = self.stores.services.read().unwrap();
+        (
+            nodes
+                .values()
+                .filter_map(|n| n.metadata.name.clone())
+                .collect(),
+            tools::alert_sources(&services.values().collect::<Vec<_>>()),
+        )
+    }
+
+    fn set_found(&self, found: tools::Found) {
+        *self.found.write().unwrap() = Arc::new(found);
+        self.changed.notify_one();
     }
 
     /// The pods have been read once (or can't be).
@@ -699,10 +747,14 @@ impl Inner {
             ok: pods.ok,
             pods,
         };
-        let sources = v.sources[..TRIAGE_KINDS].to_vec();
+        let tools = v.sources[KINDS.len()..].iter();
+        let sources: Vec<SourceStatus> = v.sources[TRIAGE].iter().chain(tools).cloned().collect();
         IncidentsResponse {
             rev: v.rev,
-            complete: sources.iter().all(|s| s.state != SourceState::Loading),
+            // the tools come later, listed as loading: a slow one must not hold back what is known
+            complete: v.sources[TRIAGE]
+                .iter()
+                .all(|s| s.state != SourceState::Loading),
             incidents,
             counts,
             sources,
@@ -945,6 +997,7 @@ impl Session {
     fn start(client: kube::Client, once: kube::Client, recorder: Option<Recorder>) -> Arc<Session> {
         let mut inner = Inner::new();
         inner.recorder = recorder;
+        inner.found = RwLock::new(Arc::new(tools::Found::unread()));
         let inner = Arc::new(inner);
         let s = Arc::new(Session {
             inner: inner.clone(),
@@ -952,7 +1005,8 @@ impl Session {
             tasks: Mutex::new(Vec::new()),
         });
         let w = Arc::downgrade(&inner);
-        s.spawn(metrics::poll(once, w.clone()));
+        s.spawn(metrics::poll(once.clone(), w.clone()));
+        s.spawn(tools::poll(once, w.clone()));
         s.spawn(follow(
             Api::<Pod>::all(client.clone()),
             w.clone(),
@@ -1528,7 +1582,7 @@ mod tests {
     #[tokio::test]
     async fn sources_report_state_and_complete_when_none_is_loading() {
         let inner = Inner::new();
-        for slot in [POD, NODE, JOB] {
+        for slot in TRIAGE {
             inner.set_source(slot, SourceState::Ok, None, None);
         }
         inner.set_source(CERT, SourceState::Absent, None, None);

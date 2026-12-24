@@ -29,6 +29,7 @@ impl World {
                 jobs: self.jobs.iter().collect(),
                 certificates: self.certs.iter().collect(),
                 applications: self.apps.iter().collect(),
+                ..Default::default()
             },
             NOW,
         )
@@ -729,4 +730,422 @@ fn not_ready_counts_from_the_container_s_start_and_a_clean_exit_loop_stays_a_cra
     state: {running: {startedAt: "2025-12-06T05:00:00Z"}}
     lastState: {terminated: {exitCode: 137, reason: OOMKilled, finishedAt: "2025-12-06T04:59:00Z"}}"#;
     assert_eq!(eval(old_oom, 1), ["not_ready", "oom_killed"]); // same severity: by title
+}
+
+// ---- what breaks nothing yet: backups, schedules, disks, routes, tools, alerts -----------------
+
+use kommandd::apps;
+use kommandd::triage::tools::{alert_sources, alerts, disks, fill, meanings, Found, Speaks};
+use std::sync::Arc;
+
+/// The incidents of a cluster made of these objects, one YAML document each, and of what its tools say.
+fn upkeep(yaml: &str, found: Found) -> Vec<Incident> {
+    let (mut pods, mut jobs, mut w, mut services, mut routes, mut claims) =
+        (vec![], vec![], vec![], vec![], vec![], vec![]);
+    for doc in yaml.split("\n---\n") {
+        let o: Value = y(doc);
+        match o["kind"].as_str().unwrap() {
+            "Pod" => pods.push(serde_json::from_value::<Pod>(o).unwrap()),
+            "Job" => jobs.push(serde_json::from_value::<Job>(o).unwrap()),
+            "Service" => services.push(apps::service(&o)),
+            "Ingress" => routes.push(apps::ingress(&o)),
+            "PersistentVolumeClaim" => claims.push(apps::claim(&o)),
+            "CronJob" => w.push(apps::workload("CronJob", &o)),
+            "Deployment" => w.push(apps::workload("Deployment", &o)),
+            k => panic!("{k}"),
+        }
+    }
+    evaluate(
+        &Snapshot {
+            pods: pods.iter().collect(),
+            jobs: jobs.iter().collect(),
+            workloads: w.iter().collect(),
+            services: services.iter().collect(),
+            routes: routes.iter().collect(),
+            claims: claims.iter().collect(),
+            found: Arc::new(found),
+            ..Default::default()
+        },
+        NOW,
+    )
+}
+
+fn cron(name: &str, spec: &str, status: &str) -> String {
+    format!(
+        r#"kind: CronJob
+metadata: {{name: {name}, namespace: shop, creationTimestamp: "2025-11-01T00:00:00Z"}}
+spec: {{schedule: "0 2 * * *", {spec} jobTemplate: {{spec: {{template: {{spec: {{containers: [{{name: a, image: "ghcr.io/acme/tools:1"}}]}}}}}}}}}}
+status: {{{status}}}"#
+    )
+}
+
+fn rules(l: &[Incident]) -> Vec<&'static str> {
+    l.iter().map(|i| i.rule).collect()
+}
+
+#[test]
+fn a_suspended_backup_is_told_and_another_suspended_job_is_not() {
+    let l = upkeep(&cron("backup-db", "suspend: true,", ""), Found::default());
+    assert_eq!(rules(&l), ["backup_off"]);
+    assert_eq!(l[0].severity, Severity::Warning);
+    assert_eq!(l[0].cause, "The backup backup-db is suspended: it no longer runs. The cluster has no record of any run.");
+    assert!(upkeep(&cron("send-mails", "suspend: true,", ""), Found::default()).is_empty());
+    assert!(upkeep(
+        &cron("backup-cleanup", "suspend: true,", ""),
+        Found::default()
+    )
+    .is_empty());
+}
+
+#[test]
+fn a_run_that_did_not_start() {
+    let good =
+        r#"lastScheduleTime: "2025-12-06T02:00:00Z", lastSuccessfulTime: "2025-12-06T02:01:00Z""#;
+    assert!(upkeep(&cron("mails", "", good), Found::default()).is_empty());
+    let late =
+        r#"lastScheduleTime: "2025-12-04T02:00:00Z", lastSuccessfulTime: "2025-12-04T02:01:00Z""#;
+    let l = upkeep(&cron("mails", "", late), Found::default());
+    assert_eq!(rules(&l), ["cron_missed"]);
+    assert!(
+        l[0].cause
+            .contains("should have run on 2025-12-05 02:00 UTC")
+            && l[0].cause.contains("since 2025-12-04 02:00"),
+        "{}",
+        l[0].cause
+    );
+    // one run longer than its interval is not stuck; two are
+    let going = |day| {
+        format!(r#"lastScheduleTime: "2025-12-{day}T02:00:00Z", active: [{{name: mails-1}}]"#)
+    };
+    assert!(upkeep(
+        &cron("mails", "concurrencyPolicy: Forbid,", &going("05")),
+        Found::default()
+    )
+    .is_empty());
+    let l = upkeep(
+        &cron("mails", "concurrencyPolicy: Forbid,", &going("04")),
+        Found::default(),
+    );
+    assert!(
+        l[0].cause.contains("The run mails-1 is still going"),
+        "{}",
+        l[0].cause
+    );
+}
+
+#[test]
+fn a_backup_that_runs_without_succeeding() {
+    let status =
+        r#"lastScheduleTime: "2025-12-06T02:00:00Z", lastSuccessfulTime: "2025-12-01T02:01:00Z""#;
+    let l = upkeep(&cron("backup-db", "", status), Found::default());
+    assert_eq!(rules(&l), ["backup_failed"]);
+    assert!(
+        l[0].cause
+            .ends_with("The last good backup is from 2025-12-01 02:01 UTC."),
+        "{}",
+        l[0].cause
+    );
+    assert!(
+        upkeep(&cron("mails", "", status), Found::default()).is_empty(),
+        "only backups"
+    );
+    // its failed Job is still there: told once, with the last good one
+    let job = r#"kind: Job
+metadata:
+  name: backup-db-1
+  namespace: shop
+  creationTimestamp: "2025-12-06T02:00:00Z"
+  ownerReferences: [{apiVersion: batch/v1, kind: CronJob, name: backup-db, uid: c, controller: true}]
+status: {conditions: [{type: Failed, status: "True", reason: BackoffLimitExceeded}]}"#;
+    let l = upkeep(
+        &format!("{}\n---\n{job}", cron("backup-db", "", status)),
+        Found::default(),
+    );
+    assert_eq!(rules(&l), ["job_failed"]);
+    assert!(
+        l[0].cause
+            .ends_with("The last good backup is from 2025-12-01 02:01 UTC."),
+        "{}",
+        l[0].cause
+    );
+}
+
+fn found(key: &str, objects: &[&str]) -> Found {
+    Found {
+        objects: [(key.to_string(), objects.iter().map(|o| y(o)).collect())].into(),
+        ..Default::default()
+    }
+}
+const NOTHING: &str =
+    "kind: PersistentVolumeClaim\nmetadata: {name: ok, namespace: shop}\nstatus: {phase: Bound}";
+
+#[test]
+fn backup_tools() {
+    let velero = |name: &str, day: &str, phase: &str| {
+        format!(
+            r#"{{apiVersion: velero.io/v1, metadata: {{name: {name}, namespace: velero, creationTimestamp: "2025-12-{day}T01:00:00Z", labels: {{velero.io/schedule-name: nightly}}}}, status: {{phase: {phase}, errors: 2}}}}"#
+        )
+    };
+    let (a, b) = (
+        velero("n-1", "04", "Completed"),
+        velero("n-2", "05", "PartiallyFailed"),
+    );
+    let l = upkeep(NOTHING, found("velero.io/Backup", &[&a, &b]));
+    assert_eq!(rules(&l), ["backup_failed"]);
+    assert_eq!(l[0].cause, "The last backup failed: only partly saved, 2 errors. The last good backup is from 2025-12-04 01:00 UTC.");
+    assert_eq!(l[0].subject.res.as_deref(), Some("velero.io/v1/backups"));
+    // a good one since, or one still going, says nothing new
+    let c = velero("n-3", "06", "Completed");
+    assert!(upkeep(NOTHING, found("velero.io/Backup", &[&a, &b, &c])).is_empty());
+
+    let l = upkeep(NOTHING, found("velero.io/BackupStorageLocation", &["{apiVersion: velero.io/v1, metadata: {name: default, namespace: velero}, status: {phase: Unavailable, message: no such bucket}}"]));
+    assert_eq!(
+        (l[0].rule, l[0].severity),
+        ("backup_failed", Severity::Critical)
+    );
+
+    let schedule = |more: &str| {
+        format!(
+            r#"{{apiVersion: velero.io/v1, metadata: {{name: nightly, namespace: velero, creationTimestamp: "2025-11-01T00:00:00Z"}}, spec: {{schedule: "0 1 * * *"{more}}}, status: {{lastBackup: "2025-12-06T01:00:00Z"}}}}"#
+        )
+    };
+    assert!(upkeep(NOTHING, found("velero.io/Schedule", &[&schedule("")])).is_empty());
+    assert_eq!(
+        rules(&upkeep(
+            NOTHING,
+            found("velero.io/Schedule", &[&schedule(", paused: true")])
+        )),
+        ["backup_off"]
+    );
+
+    let l = upkeep(
+        NOTHING,
+        found(
+            "postgresql.cnpg.io/Cluster",
+            &[
+                r#"{apiVersion: postgresql.cnpg.io/v1, metadata: {name: db, namespace: shop}, status: {conditions: [{type: ContinuousArchiving, status: "False", message: "exit status 1", lastTransitionTime: "2025-12-05T01:00:00Z"}]}}"#,
+            ],
+        ),
+    );
+    assert_eq!(rules(&l), ["backup_failed"]);
+    let k8up = r#"{apiVersion: k8up.io/v1, metadata: {name: b, namespace: shop, creationTimestamp: "2025-12-05T01:00:00Z"}, status: {conditions: [{type: Completed, status: "True", reason: Failed, message: "job failed"}]}}"#;
+    assert_eq!(
+        rules(&upkeep(NOTHING, found("k8up.io/Backup", &[k8up]))),
+        ["backup_failed"]
+    );
+    let snap = r#"{apiVersion: snapshot.storage.k8s.io/v1, metadata: {name: s, namespace: shop, creationTimestamp: "2025-12-05T01:00:00Z"}, spec: {source: {persistentVolumeClaimName: data}}, status: {readyToUse: false, error: {message: "quota"}}}"#;
+    assert_eq!(
+        rules(&upkeep(
+            NOTHING,
+            found("snapshot.storage.k8s.io/VolumeSnapshot", &[snap])
+        )),
+        ["backup_failed"]
+    );
+}
+
+#[test]
+fn storage() {
+    let l = upkeep("kind: PersistentVolumeClaim\nmetadata: {name: data, namespace: shop}\nstatus: {phase: Lost}", Found::default());
+    assert_eq!(
+        (l[0].rule, l[0].severity),
+        ("volume_lost", Severity::Critical)
+    );
+    let v = |r: &str| {
+        format!("{{apiVersion: longhorn.io/v1beta2, metadata: {{name: pvc-1, namespace: longhorn-system}}, status: {{robustness: {r}, kubernetesStatus: {{pvcName: data, namespace: shop}}}}}}")
+    };
+    let l = upkeep(NOTHING, found("longhorn.io/Volume", &[&v("degraded")]));
+    assert_eq!(
+        (
+            l[0].rule,
+            l[0].subject.name.as_str(),
+            l[0].chain[1].obj.name.as_str()
+        ),
+        ("volume_degraded", "data", "pvc-1")
+    );
+    assert!(
+        upkeep(NOTHING, found("longhorn.io/Volume", &[&v("unknown")])).is_empty(),
+        "detached"
+    );
+}
+
+#[test]
+fn full_disks() {
+    let body: Value = y(r#"
+node: {fs: {capacityBytes: 100000000000, availableBytes: 12000000000, inodes: 100, inodesFree: 90}}
+pods:
+- volume:
+  - {name: a, pvcRef: {namespace: shop, name: on-the-node}, capacityBytes: 100000000000, availableBytes: 12000000000}
+  - {name: b, pvcRef: {namespace: shop, name: own}, capacityBytes: 5000000000, availableBytes: 100000000}
+  - {name: c, pvcRef: {namespace: shop, name: files}, capacityBytes: 6000000000, availableBytes: 5000000000, inodes: 100, inodesFree: 10}
+  - {name: d, pvcRef: {namespace: shop, name: fine}, capacityBytes: 6000000000, availableBytes: 5000000000}
+  - {name: e, capacityBytes: 1000, availableBytes: 0}
+"#);
+    let l = upkeep(
+        NOTHING,
+        Found {
+            disks: disks("node-1", &body),
+            ..Default::default()
+        },
+    );
+    let got: Vec<_> = l
+        .iter()
+        .map(|i| (i.rule, i.subject.name.as_str(), i.severity))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("volume_full", "own", Severity::Critical),
+            ("volume_full", "files", Severity::Warning),
+            ("disk_full", "node-1", Severity::Warning),
+        ]
+    );
+    assert!(
+        l[2].cause.contains("88 % of its space is used")
+            && l[2].cause.contains("on the same disk: on-the-node"),
+        "{}",
+        l[2].cause
+    );
+    assert!(l[1].cause.contains("inodes"));
+}
+
+#[test]
+fn routes_that_lead_nowhere() {
+    let route = |svc: &str| {
+        format!(
+            r#"kind: Ingress
+metadata: {{name: web, namespace: shop, creationTimestamp: "2025-11-01T00:00:00Z"}}
+spec: {{rules: [{{host: shop.acme.dev, http: {{paths: [{{path: /, backend: {{service: {{name: {svc}}}}}}}]}}}}]}}"#
+        )
+    };
+    let service = r#"kind: Service
+metadata: {name: web, namespace: shop, creationTimestamp: "2025-11-01T00:00:00Z"}
+spec: {selector: {app: web}, ports: [{port: 80}]}"#;
+    let other = "kind: Pod\nmetadata: {name: other, namespace: shop, labels: {app: other}}";
+    let l = upkeep(
+        &[&route("gone"), service, other].join("\n---\n"),
+        Found::default(),
+    );
+    assert_eq!(
+        (l[0].rule, l[0].severity, l[0].title.as_str()),
+        (
+            "route_dead",
+            Severity::Critical,
+            "shop.acme.dev leads nowhere"
+        )
+    );
+    let l = upkeep(
+        &[&route("web"), service, other].join("\n---\n"),
+        Found::default(),
+    );
+    assert_eq!(
+        (l[0].rule, l[0].severity),
+        ("route_dead", Severity::Warning)
+    );
+    // an app set to zero is someone's choice
+    let zero = "kind: Deployment\nmetadata: {name: web, namespace: shop}\nspec: {replicas: 0, template: {metadata: {labels: {app: web}}}}";
+    assert!(upkeep(
+        &[&route("web"), service, other, zero].join("\n---\n"),
+        Found::default()
+    )
+    .is_empty());
+}
+
+#[test]
+fn a_stopped_tool() {
+    let d = |name: &str, n: u8| {
+        format!("kind: Deployment\nmetadata: {{name: {name}, namespace: tools}}\nspec: {{replicas: {n}}}")
+    };
+    let l = upkeep(&d("prod-trivy-operator", 0), Found::default());
+    assert_eq!(
+        (l[0].rule, l[0].title.as_str()),
+        ("tool_stopped", "Trivy Operator is stopped")
+    );
+    for (name, n) in [
+        ("trivy-operator", 1),
+        ("web", 0),
+        ("argocd-dex-server", 0),
+        ("mycert-manager", 0),
+    ] {
+        assert!(
+            !rules(&upkeep(&d(name, n), Found::default())).contains(&"tool_stopped"),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn alerts_are_told_once_and_only_problems() {
+    let body: Value = y(r#"
+- {labels: {alertname: Watchdog, severity: none}, annotations: {}, startsAt: "2025-12-01T00:00:00Z"}
+- {labels: {alertname: TargetDown, severity: warning, namespace: shop, job: api}, annotations: {summary: "10% of the targets are down."}, startsAt: "2025-12-05T00:00:00.123Z"}
+- {labels: {alertname: TargetDown, severity: critical, namespace: shop, job: web}, annotations: {}, startsAt: "2025-12-04T00:00:00Z"}
+- {labels: {alertname: KubePersistentVolumeFillingUp, severity: warning, namespace: shop, persistentvolumeclaim: data}, annotations: {}, startsAt: "2025-12-04T00:00:00Z"}
+- {labels: {alertname: Fyi, severity: info}, annotations: {}, startsAt: "2025-12-04T00:00:00Z"}
+"#);
+    let lost = "kind: PersistentVolumeClaim\nmetadata: {name: data, namespace: shop}\nstatus: {phase: Lost}";
+    let l = upkeep(
+        lost,
+        Found {
+            alerts: alerts(Speaks::Alertmanager, &body).unwrap(),
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        rules(&l),
+        ["alert", "volume_lost"],
+        "the claim's alert is told by its own rule"
+    );
+    assert_eq!(l[0].severity, Severity::Critical);
+    assert_eq!(l[0].cause, "10% of the targets are down. It fires 2 times.");
+    let metrics: Value = y("{data: {result: [{metric: {alertname: KubeCPUOvercommit, severity: warning}, value: [1, \"1\"]}]}}");
+    let l = upkeep(
+        NOTHING,
+        Found {
+            alerts: alerts(Speaks::Metrics, &metrics).unwrap(),
+            ..Default::default()
+        },
+    );
+    assert_eq!((l[0].rule, l[0].since), ("alert", None));
+    assert_eq!(alerts(Speaks::Metrics, &y("{status: error}")), None);
+}
+
+#[test]
+fn an_alert_without_words_takes_its_rule_s() {
+    let rule: Value = y(
+        r#"{spec: {groups: [{rules: [{record: x}, {alert: Down, annotations: {summary: "{{ $labels.job }} is down, {{ $value | humanize }} of it"}}]}]}}"#,
+    );
+    let text = meanings(&[rule]).remove("Down").unwrap();
+    assert_eq!(
+        fill(&text, &[("job".to_string(), "api".to_string())].into()),
+        "api is down, … of it"
+    );
+}
+
+#[test]
+fn where_alerts_are_asked_for() {
+    let s = |name: &str, port: u16| {
+        apps::service(&y(&format!(
+            "metadata: {{name: {name}, namespace: mon}}\nspec: {{ports: [{{port: {port}}}]}}"
+        )))
+    };
+    let l = [
+        s("vmsingle-vm", 8428),
+        s("web", 9093),
+        s("alertmanager-operated", 9093),
+        s("prometheus-node-exporter", 9100),
+    ];
+    let got = alert_sources(&l.iter().collect::<Vec<_>>());
+    assert_eq!(
+        got,
+        [
+            (
+                Speaks::Alertmanager,
+                "/api/v1/namespaces/mon/services/alertmanager-operated:9093/proxy".to_string()
+            ),
+            (
+                Speaks::Metrics,
+                "/api/v1/namespaces/mon/services/vmsingle-vm:8428/proxy".to_string()
+            ),
+        ]
+    );
 }

@@ -415,7 +415,7 @@ test("Resources: choosing a kind drops the filter an opened object left, not one
 
 test("bar to sidebar: one answer, the same marks; a refusal, a failure and another cluster show in both", async () => {
   const answers = {
-    "/v1/health": { version: "0.1.0" }, "/v1/clusters": [{ context: "orbstack" }, { context: "acme-cloud" }], "/v1/forwards": [], "/v1/custom": { actions: [] },
+    "/v1/health": { version: "0.1.0" }, "/v1/clusters": [{ context: "orbstack" }, { context: "acme-cloud" }], "/v1/forwards": [], "/v1/custom": { actions: [] }, "/v1/plugins": { plugins: [{ id: "argocd", name: "Argo CD", about: "a", every: 15 }], bad: [] },
     "/v1/incidents": { ...INCIDENTS, sources: [] },
   };
   const asked = [];
@@ -476,7 +476,7 @@ test("keyOfKind: the version left out", () => {
 test("views: every screen of the app opens from the real sidebar, by its own command", () => {
   const self = view(); onTab("Triage");
   const live = side.VIEWS.filter((v) => v.live).map((v) => v.id);
-  assert.deepEqual(live, Object.keys(nav.TABS).filter((id) => id !== "resources"), "Resources opens through its kinds");
+  assert.deepEqual(live, Object.keys(nav.TABS).filter((id) => !["resources", "tool"].includes(id)), "Resources opens through its kinds, Tools through each tool");
   for (const id of live) {
     host.runs = [];
     click(self, `side-v:${id}`);

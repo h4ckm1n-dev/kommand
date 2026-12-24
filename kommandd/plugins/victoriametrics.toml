@@ -1,0 +1,113 @@
+name = "VictoriaMetrics"
+about = "What is measured, which rules watch it, and whether each part took its settings"
+every = 60
+
+[detect]
+kinds = ["vmsingles.operator.victoriametrics.com", "vmclusters.operator.victoriametrics.com", "vmagents.operator.victoriametrics.com"]
+
+[sources.parts]
+kinds = [
+  "vmsingles.operator.victoriametrics.com", "vmclusters.operator.victoriametrics.com", "vmagents.operator.victoriametrics.com",
+  "vmalerts.operator.victoriametrics.com", "vmalertmanagers.operator.victoriametrics.com", "vmauths.operator.victoriametrics.com",
+  "vlsingles.operator.victoriametrics.com", "vlclusters.operator.victoriametrics.com", "vlagents.operator.victoriametrics.com",
+  "vtsingles.operator.victoriametrics.com", "vtclusters.operator.victoriametrics.com",
+]
+[sources.groups]
+kinds = ["vmrules.operator.victoriametrics.com"]
+[sources.rules]
+kinds = ["vmrules.operator.victoriametrics.com"]
+each = ".spec.groups[*].rules[*]"
+[sources.scrapes]
+kinds = [
+  "vmservicescrapes.operator.victoriametrics.com", "vmpodscrapes.operator.victoriametrics.com", "vmnodescrapes.operator.victoriametrics.com",
+  "vmstaticscrapes.operator.victoriametrics.com", "vmprobes.operator.victoriametrics.com", "vmscrapeconfigs.operator.victoriametrics.com",
+]
+
+[[cards]]
+title = "Parts"
+from = "parts"
+by = ".status.updateStatus"
+tones = { operational = "ok", failed = "bad", "*" = "warn" }
+opens = "Parts"
+[[cards]]
+title = "Rules"
+from = "rules"
+opens = "Alerts"
+parts = [
+  { label = "alerts", when = { path = ".alert", there = true } },
+  { label = "critical", tone = "dim", when = { path = ".labels.severity", is = ["critical"] } },
+  { label = "calculations", when = { path = ".record", there = true } },
+]
+[[cards]]
+title = "Rule files"
+from = "groups"
+by = ".status.updateStatus"
+tones = { operational = "ok", failed = "bad", "*" = "warn" }
+opens = "Rule files"
+[[cards]]
+title = "Measured"
+from = "scrapes"
+by = ".status.updateStatus"
+tones = { operational = "ok", failed = "bad", "*" = "warn" }
+opens = "Measured"
+
+[[tables]]
+title = "Parts"
+from = "parts"
+sort = ["!STATE", "KIND", "NAME"]
+columns = [
+  { name = "NAME", path = ".metadata.name" },
+  { name = "KIND", path = ".kind" },
+  { name = "IN", path = ".metadata.namespace" },
+  { name = "STATE", path = ".status.updateStatus", tones = { operational = "ok", failed = "bad", "*" = "warn" }, no = "unknown" },
+  { name = "KEEPS", path = ".spec.retentionPeriod" },
+  { name = "DISK", path = ".spec.storage.resources.requests.storage" },
+]
+[[tables.sections]]
+title = "Part"
+columns = [{ name = "Why it failed", path = ".status.reason", tone = "bad" }, { name = "Version", path = ".spec.image.tag" }, { name = "Sends to", path = ".spec.remoteWrite[*].url" }, { name = "Alerts go to", path = ".spec.notifiers[*].url | .spec.notifier.url" }]
+
+[[tables]]
+title = "Alerts"
+from = "rules"
+only = { path = ".alert", there = true }
+sort = ["SEVERITY", "ALERT"]
+empty = "No alert rule: nothing here warns anybody."
+columns = [
+  { name = "ALERT", path = ".alert" },
+  { name = "SEVERITY", path = ".labels.severity" },
+  { name = "AFTER", path = ".for", no = "at once" },
+  { name = "SAYS", path = ".annotations.summary | .annotations.description" },
+]
+
+[[tables]]
+title = "Rule files"
+from = "groups"
+sort = ["!STATE", "NAME"]
+columns = [
+  { name = "NAME", path = ".metadata.name" },
+  { name = "IN", path = ".metadata.namespace" },
+  { name = "STATE", path = ".status.updateStatus", tones = { operational = "ok", failed = "bad", "*" = "warn" }, no = "unknown" },
+  { name = "GROUPS", path = ".spec.groups[*].name" },
+]
+[[tables.sections]]
+title = "Rules"
+each = ".spec.groups[*].rules[*]"
+columns = [{ name = "NAME", path = ".alert | .record" }, { name = "SEVERITY", path = ".labels.severity" }, { name = "AFTER", path = ".for" }, { name = "WHEN", path = ".expr" }]
+[[tables.sections]]
+title = "State"
+columns = [{ name = "Why it failed", path = ".status.reason", tone = "bad" }]
+
+[[tables]]
+title = "Measured"
+from = "scrapes"
+sort = ["!STATE", "NAME"]
+columns = [
+  { name = "NAME", path = ".metadata.name" },
+  { name = "KIND", path = ".kind" },
+  { name = "IN", path = ".metadata.namespace" },
+  { name = "STATE", path = ".status.updateStatus", tones = { operational = "ok", failed = "bad", "*" = "warn" }, no = "unknown" },
+]
+[[tables.sections]]
+title = "Where"
+columns = [{ name = "Namespaces", path = ".spec.namespaceSelector.matchNames[*]", no = "its own" }, { name = "Ports", path = ".spec.endpoints[*].port | .spec.podMetricsEndpoints[*].port" }, { name = "Why it failed", path = ".status.reason", tone = "bad" }]

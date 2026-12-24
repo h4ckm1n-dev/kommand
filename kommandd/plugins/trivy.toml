@@ -1,0 +1,170 @@
+name = "Trivy"
+about = "What Trivy Operator found in the images and the objects that run now"
+area = "security"
+every = 300
+
+[detect]
+kinds = ["vulnerabilityreports.aquasecurity.github.io"]
+
+[sources.images]
+kinds = ["vulnerabilityreports.aquasecurity.github.io"]
+running = true
+[sources.leaks]
+kinds = ["exposedsecretreports.aquasecurity.github.io"]
+running = true
+[sources.objects]
+kinds = ["configauditreports.aquasecurity.github.io"]
+running = true
+[sources.roles]
+kinds = ["rbacassessmentreports.aquasecurity.github.io", "clusterrbacassessmentreports.aquasecurity.github.io"]
+
+[[cards]]
+title = "Vulnerabilities"
+from = "images"
+fresh = ".report.updateTimestamp"
+covers = true
+opens = "Images"
+parts = [
+  { label = "critical", tone = "bad", sum = ".report.summary.criticalCount" },
+  { label = "high", tone = "bad", sum = ".report.summary.highCount" },
+  { label = "medium", tone = "warn", sum = ".report.summary.mediumCount" },
+  { label = "low", sum = ".report.summary.lowCount" },
+]
+[[cards]]
+title = "Secrets in images"
+from = "leaks"
+fresh = ".report.updateTimestamp"
+opens = "Secrets in images"
+parts = [
+  { label = "critical", tone = "bad", sum = ".report.summary.criticalCount" },
+  { label = "high", tone = "bad", sum = ".report.summary.highCount" },
+  { label = "medium", tone = "warn", sum = ".report.summary.mediumCount" },
+]
+[[cards]]
+title = "Configuration"
+from = "objects"
+fresh = ".report.updateTimestamp"
+opens = "Configuration"
+parts = [
+  { label = "critical", tone = "bad", sum = ".report.summary.criticalCount" },
+  { label = "high", tone = "bad", sum = ".report.summary.highCount" },
+  { label = "medium", tone = "warn", sum = ".report.summary.mediumCount" },
+]
+[[cards]]
+title = "Roles"
+from = "roles"
+opens = "Roles"
+parts = [
+  { label = "critical", tone = "bad", sum = ".report.summary.criticalCount" },
+  { label = "high", tone = "bad", sum = ".report.summary.highCount" },
+  { label = "medium", tone = "warn", sum = ".report.summary.mediumCount" },
+]
+
+[[tables]]
+title = "Images"
+from = "images"
+sort = ["-CRITICAL", "-HIGH", "-MEDIUM", "IMAGE"]
+empty = "No report on an image that runs now."
+columns = [
+  { name = "IMAGE", path = ".report.artifact.repository", as = "image" },
+  { name = "TAG", path = ".report.artifact.tag" },
+  { name = "CRITICAL", path = ".report.summary.criticalCount", tone = "bad" },
+  { name = "HIGH", path = ".report.summary.highCount", tone = "bad" },
+  { name = "MEDIUM", path = ".report.summary.mediumCount", tone = "warn" },
+  { name = "IN", path = ".metadata.namespace" },
+  { name = "SCANNED", path = ".report.updateTimestamp", as = "age" },
+]
+[[tables.sections]]
+title = "Image"
+columns = [
+  { name = "Runs in", path = ".metadata.labels['trivy-operator.resource.name']" },
+  { name = "Registry", path = ".report.registry.server" },
+  { name = "System", path = ".report.os.family | .report.os.name", no = "not recognised: only the application's packages are checked" },
+  { name = "No longer maintained", path = ".report.os.eosl", tones = { true = "bad" } },
+]
+[[tables.sections]]
+title = "Vulnerabilities"
+each = ".report.vulnerabilities[*]"
+sort = ["!SEVERITY", "-SCORE", "ID"]
+columns = [
+  { name = "SEVERITY", path = ".severity", tones = { CRITICAL = "bad", HIGH = "bad", MEDIUM = "warn", LOW = "dim", UNKNOWN = "dim" } },
+  { name = "SCORE", path = ".score" },
+  { name = "ID", path = ".vulnerabilityID" },
+  { name = "PACKAGE", path = ".resource" },
+  { name = "HAS", path = ".installedVersion" },
+  { name = "FIXED IN", path = ".fixedVersion", no = "no fix" },
+  { name = "WHAT", path = ".title" },
+]
+
+[[tables]]
+title = "Secrets in images"
+from = "leaks"
+only = { path = ".report.summary", not = ["{\"criticalCount\":0,\"highCount\":0,\"lowCount\":0,\"mediumCount\":0}"] }
+sort = ["-CRITICAL", "-HIGH", "-MEDIUM", "IMAGE"]
+empty = "No secret found in an image that runs now."
+columns = [
+  { name = "IMAGE", path = ".report.artifact.repository", as = "image" },
+  { name = "TAG", path = ".report.artifact.tag" },
+  { name = "CRITICAL", path = ".report.summary.criticalCount", tone = "bad" },
+  { name = "HIGH", path = ".report.summary.highCount", tone = "bad" },
+  { name = "MEDIUM", path = ".report.summary.mediumCount", tone = "warn" },
+  { name = "IN", path = ".metadata.namespace" },
+]
+[[tables.sections]]
+title = "Found in the image"
+each = ".report.secrets[*]"
+sort = ["!SEVERITY", "FILE"]
+columns = [
+  { name = "SEVERITY", path = ".severity", tones = { CRITICAL = "bad", HIGH = "bad", MEDIUM = "warn", LOW = "dim" } },
+  { name = "WHAT", path = ".title" },
+  { name = "FILE", path = ".target" },
+]
+
+[[tables]]
+title = "Configuration"
+from = "objects"
+only = { path = ".report.summary", not = ["{\"criticalCount\":0,\"highCount\":0,\"lowCount\":0,\"mediumCount\":0}"] }
+sort = ["-CRITICAL", "-HIGH", "-MEDIUM", "NAME"]
+empty = "Nothing to report on what runs now."
+columns = [
+  { name = "KIND", path = ".metadata.labels['trivy-operator.resource.kind']" },
+  { name = "NAME", path = ".metadata.labels['trivy-operator.resource.name']" },
+  { name = "IN", path = ".metadata.namespace" },
+  { name = "CRITICAL", path = ".report.summary.criticalCount", tone = "bad" },
+  { name = "HIGH", path = ".report.summary.highCount", tone = "bad" },
+  { name = "MEDIUM", path = ".report.summary.mediumCount", tone = "warn" },
+]
+[[tables.sections]]
+title = "To review"
+each = ".report.checks[*]"
+only = { path = ".success", is = ["false"] }
+sort = ["!SEVERITY", "WHAT"]
+columns = [
+  { name = "SEVERITY", path = ".severity", tones = { CRITICAL = "bad", HIGH = "bad", MEDIUM = "warn", LOW = "dim" } },
+  { name = "WHAT", path = ".title" },
+  { name = "WHERE", path = ".messages[*]" },
+  { name = "FIX", path = ".remediation" },
+]
+
+[[tables]]
+title = "Roles"
+from = "roles"
+sort = ["-CRITICAL", "-HIGH", "-MEDIUM", "NAME"]
+columns = [
+  { name = "KIND", path = ".metadata.labels['trivy-operator.resource.kind']" },
+  { name = "NAME", path = ".metadata.labels['trivy-operator.resource.name'] | .metadata.name" },
+  { name = "IN", path = ".metadata.namespace" },
+  { name = "CRITICAL", path = ".report.summary.criticalCount", tone = "bad" },
+  { name = "HIGH", path = ".report.summary.highCount", tone = "bad" },
+  { name = "MEDIUM", path = ".report.summary.mediumCount", tone = "warn" },
+]
+[[tables.sections]]
+title = "To review"
+each = ".report.checks[*]"
+only = { path = ".success", is = ["false"] }
+sort = ["!SEVERITY", "WHAT"]
+columns = [
+  { name = "SEVERITY", path = ".severity", tones = { CRITICAL = "bad", HIGH = "bad", MEDIUM = "warn", LOW = "dim" } },
+  { name = "WHAT", path = ".title" },
+  { name = "FIX", path = ".remediation" },
+]
