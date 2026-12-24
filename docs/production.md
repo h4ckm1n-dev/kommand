@@ -65,7 +65,7 @@ The plan doesn't look at anti-affinity, topology spread or `hostPath` data.
 ## What it costs the cluster
 
 - At most 24 watches per context, plus one small request every 15 s while recording.
-- While a window looks at the cluster: the objects of the backup and storage tools found and the active alerts every minute, and the disk figures of each node every 5 minutes.
+- While a window looks at the cluster: the objects of the backup and storage tools found, the autoscalers and the active alerts every minute, and the disk and CPU figures and start times of each node every 5 minutes. With no window open, the history still asks each node every 5 minutes, to count its restarts.
 - A tool's page is read again every 15 s to 5 minutes depending on the tool, only while it is open. Trivy's lists all its reports, 100 at a time.
 - Recording goes on with no window open, for contexts used in the last 7 days. `record = "while-open"` or `"off"` changes that.
 - Following 200 containers at once cost the API server about a quarter of a core and 110 MB on a local cluster.

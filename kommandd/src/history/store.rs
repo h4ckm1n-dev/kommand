@@ -115,6 +115,15 @@ pub struct Full {
     pub summary: String,
 }
 
+/// A line about a node.
+pub struct NodeRow {
+    pub at: i64,
+    pub name: String,
+    pub summary: String,
+    pub key: Option<String>,
+    pub diff: Vec<Change>,
+}
+
 const LIGHT: &str = "id, at, after, what, kind, ns, name, app, actor, flags";
 
 fn light(r: &Row) -> rusqlite::Result<Light> {
@@ -588,6 +597,29 @@ impl Store {
                 "SELECT {LIGHT} FROM changes WHERE ctx = ? AND at BETWEEN ? AND ? ORDER BY at DESC, id DESC LIMIT {MAX_ROWS}"
             ))?
             .query_map(params![ctx, from, to], light)?
+            .collect()
+        })
+    }
+
+    /// What was written of the cluster's nodes since `from`, oldest first: (time, name, summary, key, diff).
+    pub fn of_nodes(&self, ctx: &str, from: i64) -> Result<Vec<NodeRow>> {
+        self.read(|c| {
+            c.prepare_cached(
+                "SELECT at, name, summary, key, diff FROM changes
+                 WHERE ctx = ? AND at >= ? AND kind = 'Node' ORDER BY at, id",
+            )?
+            .query_map(params![ctx, from], |r| {
+                let diff: Option<String> = r.get(4)?;
+                Ok(NodeRow {
+                    at: r.get(0)?,
+                    name: r.get(1)?,
+                    summary: r.get(2)?,
+                    key: r.get(3)?,
+                    diff: diff
+                        .and_then(|d| serde_json::from_str(&d).ok())
+                        .unwrap_or_default(),
+                })
+            })?
             .collect()
         })
     }

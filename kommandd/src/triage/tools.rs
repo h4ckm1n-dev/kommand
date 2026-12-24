@@ -11,7 +11,9 @@ use regex::Regex;
 use serde_json::Value;
 use tokio::time::Instant;
 
+use super::overload::CpuWait;
 use super::rules::{time_at, Severity};
+use super::steady::Started;
 use super::{Inner, SourceState, SourceStatus, IDLE, REFUSED};
 use crate::apps::Service;
 use crate::discovery::{self, ResourceInfo};
@@ -25,7 +27,7 @@ const NODES_AT_ONCE: usize = 8;
 const PAGE: u32 = 500;
 
 /// (tool, API group, kinds): the tools read through their objects. One more line here is one more tool.
-const KINDS: [(&str, &str, &[&str]); 5] = [
+const KINDS: [(&str, &str, &[&str]); 6] = [
     (
         "Velero",
         "velero.io",
@@ -38,6 +40,7 @@ const KINDS: [(&str, &str, &[&str]); 5] = [
         &["Cluster", "Backup", "ScheduledBackup"],
     ),
     ("Longhorn", "longhorn.io", &["Volume"]),
+    ("Autoscalers", "autoscaling", &["HorizontalPodAutoscaler"]),
     (
         "Volume snapshots",
         "snapshot.storage.k8s.io",
@@ -99,6 +102,10 @@ pub struct Found {
     /// `group/Kind` → its objects.
     pub objects: HashMap<String, Vec<Value>>,
     pub disks: Vec<Disk>,
+    /// When each node that answered last started.
+    pub started: Vec<Started>,
+    /// Of the nodes whose kernel and kubelet measure it.
+    pub cpu: Vec<CpuWait>,
     pub alerts: Vec<Alert>,
     /// How each reading went; what the cluster doesn't have is left out.
     pub sources: Vec<SourceStatus>,
@@ -207,18 +214,47 @@ pub fn disks(node: &str, body: &Value) -> Vec<Disk> {
     out
 }
 
-async fn read_disks(client: &kube::Client, nodes: Vec<String>) -> (Vec<Disk>, SourceStatus) {
+/// When the machine and its kubelet started, in the same answer.
+pub fn started(node: &str, body: &Value) -> Started {
+    let system = body.pointer("/node/systemContainers");
+    let kubelet = system
+        .and_then(Value::as_array)
+        .and_then(|l| l.iter().find(|c| c["name"] == "kubelet"));
+    Started {
+        node: node.into(),
+        boot: time_at(body, "/node/startTime"),
+        agent: kubelet.and_then(|c| time_at(c, "/startTime")),
+    }
+}
+
+/// The kernel's pressure figure, given by recent kubelets.
+pub fn cpu_wait(node: &str, body: &Value) -> Option<CpuWait> {
+    let share = body.pointer("/node/cpu/psi/some/avg300")?.as_f64()?;
+    Some(CpuWait {
+        node: node.into(),
+        share,
+    })
+}
+
+type Kubelets = (Vec<Disk>, Vec<Started>, Vec<CpuWait>, SourceStatus);
+
+async fn ask_kubelets(client: &kube::Client, nodes: Vec<String>) -> Kubelets {
     let all = nodes.len();
     let mut answers = futures::stream::iter(nodes)
         .map(|n| async move {
             let r = get(client, &format!("/api/v1/nodes/{n}/proxy/stats/summary")).await;
-            r.map(|b| disks(&n, &b))
+            r.map(|b| (disks(&n, &b), started(&n, &b), cpu_wait(&n, &b)))
         })
         .buffer_unordered(NODES_AT_ONCE);
-    let (mut out, mut failed, mut first) = (Vec::new(), 0, None);
+    let (mut out, mut starts, mut cpu) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut failed, mut first) = (0, None);
     while let Some(r) = answers.next().await {
         match r {
-            Ok(l) => out.extend(l),
+            Ok((l, s, c)) => {
+                cpu.extend(c);
+                out.extend(l);
+                starts.push(s);
+            }
             Err(e) => {
                 failed += 1;
                 let refused = e.0 == REFUSED;
@@ -231,14 +267,16 @@ async fn read_disks(client: &kube::Client, nodes: Vec<String>) -> (Vec<Disk>, So
     }
     drop(answers);
     out.sort_by(|a, b| (&a.node, &a.claim).cmp(&(&b.node, &b.claim)));
+    starts.sort_by(|a, b| a.node.cmp(&b.node));
+    cpu.sort_by(|a, b| a.node.cmp(&b.node));
     let failed = first.map(|(m, raw)| match m.as_str() {
-        REFUSED => (format!("{REFUSED} (get nodes/proxy)"), raw),
+        REFUSED => (format!("{REFUSED} (get nodes/proxy): disks, CPU and restarts of the nodes"), raw),
         _ => (
-            format!("{failed} of {all} nodes did not say how full they are"),
+            format!("{failed} of {all} nodes did not say how full they are, if they lack CPU or when they started"),
             raw,
         ),
     });
-    (out, status("Disks", failed))
+    (out, starts, cpu, status("Disks", failed))
 }
 
 // ---- alerts ---------------------------------------------------------------------------------
@@ -445,12 +483,24 @@ pub(super) async fn poll(client: kube::Client, inner: Weak<Inner>) {
     let mut kinds: Vec<Kind> = Vec::new();
     let mut rules: Vec<ResourceInfo> = Vec::new();
     let mut slow: Option<Instant> = None;
+    let mut unseen: Option<Instant> = None;
     let mut before = Found::default();
     let mut undiscovered: Option<SourceStatus> = None;
     loop {
         let Some(me) = inner.upgrade() else { return };
         // the nodes and Services come from the session's own watches: let them be read first
         if me.idle_for() >= IDLE || !me.nodes_and_services_settled() {
+            // nobody looks, but the history goes on: a start is told by the kubelet until the next one only
+            let due = unseen.is_none_or(|t| t.elapsed() >= SLOW);
+            if due && me.recording() && me.nodes_and_services_settled() {
+                let (nodes, _) = me.tool_places();
+                drop(me);
+                let (_, starts, _, _) = ask_kubelets(&client, nodes).await;
+                unseen = Some(Instant::now());
+                let Some(me) = inner.upgrade() else { return };
+                me.record_starts(&starts);
+                continue;
+            }
             drop(me);
             tokio::time::sleep(Duration::from_secs(1)).await;
             continue;
@@ -485,7 +535,7 @@ pub(super) async fn poll(client: kube::Client, inner: Weak<Inner>) {
         }
         let disks = async {
             if again {
-                Some(read_disks(&client, nodes).await)
+                Some(ask_kubelets(&client, nodes).await)
             } else {
                 None
             }
@@ -502,14 +552,18 @@ pub(super) async fn poll(client: kube::Client, inner: Weak<Inner>) {
             sources: undiscovered.iter().cloned().collect(),
             ..Default::default()
         };
-        let (l, s) = disks.unwrap_or_else(|| {
+        let (l, starts, cpu, s) = disks.unwrap_or_else(|| {
             let s = before.sources.iter().find(|s| s.kind == "Disks").cloned();
             (
                 std::mem::take(&mut before.disks),
+                std::mem::take(&mut before.started),
+                std::mem::take(&mut before.cpu),
                 s.unwrap_or_else(|| status("Disks", None)),
             )
         });
         now.disks = l;
+        now.started = starts;
+        now.cpu = cpu;
         now.sources.push(s);
         for (tool, key, r) in objects {
             let failed = match r {
@@ -540,6 +594,7 @@ pub(super) async fn poll(client: kube::Client, inner: Weak<Inner>) {
             tracing::debug!(tool = s.kind, raw = s.raw, "triage: tool not read");
         }
         let Some(me) = inner.upgrade() else { return };
+        me.record_starts(&now.started);
         me.set_found(now.clone());
         drop(me);
         before = now;

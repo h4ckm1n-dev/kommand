@@ -5,7 +5,9 @@
 //! answers `/v1/apps` on its own `rev`. A session opens on the first request and stops after `IDLE` without one.
 
 pub mod cron;
+pub mod overload;
 pub mod rules;
+pub mod steady;
 pub mod tools;
 mod upkeep;
 
@@ -203,7 +205,7 @@ struct Stores {
     /// The history has their content: here, only which exist.
     configmaps: Store<()>,
     secrets: Store<()>,
-    events: Store<()>,
+    events: Store<Option<overload::LateProbe>>,
     policies: Store<()>,
     scalers: Store<()>,
     roles: Store<()>,
@@ -246,6 +248,8 @@ pub struct Inner {
     changed: Notify,
     /// What the cluster's own tools say.
     found: RwLock<Arc<tools::Found>>,
+    /// What the history says happened to the nodes, read again with `found`.
+    past: RwLock<Vec<steady::Moment>>,
     /// First time each incident id was seen, for incidents the cluster gives no start time.
     first_seen: Mutex<HashMap<String, (i64, bool)>>,
     pub metrics: Metrics,
@@ -296,6 +300,7 @@ impl Inner {
             apps_rev: watch::channel(base).0,
             changed: Notify::new(),
             found: RwLock::default(),
+            past: RwLock::default(),
             first_seen: Mutex::new(HashMap::new()),
             metrics: Metrics::default(),
             recorder: None,
@@ -443,6 +448,15 @@ impl Inner {
                     routes: routes.filter(|_| routed).collect(),
                     claims: claims.values().collect(),
                     found,
+                    past: self.past.read().unwrap().clone(),
+                    late: s
+                        .events
+                        .read()
+                        .unwrap()
+                        .values()
+                        .flatten()
+                        .cloned()
+                        .collect(),
                 },
                 now,
             )
@@ -454,7 +468,6 @@ impl Inner {
                 .or_default() += 1;
         }
         let model = self.model(&pods, &certs, &apps, &incidents);
-        drop((pods, nodes, jobs, certs, apps));
 
         let mut seen = self.first_seen.lock().unwrap();
         seen.retain(|id, _| incidents.iter().any(|i| &i.id == id));
@@ -472,6 +485,8 @@ impl Inner {
             (i.since, i.seen_only) = (Some(first.0), first.1);
         }
         drop(seen);
+        steady::tie(&mut incidents, &pods.values().collect::<Vec<_>>());
+        drop((pods, nodes, jobs, certs, apps));
 
         let mut v = self.view.write().unwrap();
         if v.apps != model || v.sources != sources {
@@ -504,6 +519,22 @@ impl Inner {
                 .collect(),
             tools::alert_sources(&services.values().collect::<Vec<_>>()),
         )
+    }
+
+    /// Writes the starts the history doesn't have yet, and reads what it knows of the nodes.
+    fn record_starts(&self, starts: &[steady::Started]) {
+        let Some(r) = &self.recorder else { return };
+        let now = now_s();
+        {
+            let nodes = self.stores.nodes.read().unwrap();
+            for s in starts {
+                let is = |n: &&Node| n.metadata.name.as_deref() == Some(&s.node);
+                if let Some(n) = nodes.values().find(is) {
+                    r.started(n, s, now);
+                }
+            }
+        }
+        *self.past.write().unwrap() = r.node_moments(now - steady::COUNTED_S - 86_400);
     }
 
     fn set_found(&self, found: tools::Found) {
@@ -1082,7 +1113,7 @@ impl Session {
                 w.clone(),
                 EVENT,
                 |s| &s.events,
-                |_| (),
+                |e| overload::late_probe(&e),
             );
             macro_rules! history_source {
                 ($kind:ty, $slot:expr, $store:ident) => {
@@ -1477,6 +1508,33 @@ mod tests {
             (step(None, 1040, 4), 1050),
         ]);
         assert_eq!(flapping.await, [Some((1030, true)); 2]);
+        // that is enough to tie it to a k3s that restarted just before
+        let inner = Inner::new();
+        let mut up = serde_json::to_value(node("n1")).unwrap();
+        up["metadata"]["creationTimestamp"] = "2025-01-01T00:00:00Z".into();
+        up["status"]["conditions"] = serde_json::json!([{"type": "Ready", "status": "True", "lastTransitionTime": "2025-01-01T00:00:00Z"}]);
+        let up = serde_json::from_value(up).unwrap();
+        inner.stores.nodes.write().unwrap().insert("n1".into(), up);
+        *inner.past.write().unwrap() = vec![steady::Moment {
+            node: "n1".into(),
+            what: steady::What::Agent,
+            at: T0 + 900,
+            until: None,
+        }];
+        for (down, run, now) in [(Some(1000), 900, 1030), (None, 5000, 5010)] {
+            let mut p = step(down, run, 3);
+            p.spec = Some(
+                serde_json::from_value(serde_json::json!({"nodeName": "n1", "containers": []}))
+                    .unwrap(),
+            );
+            put(&inner, p);
+            inner.recompute(T0 + now);
+            let r = inner.respond("", None, Duration::ZERO).await;
+            let of = |rule| r.incidents.iter().find(|i| i.rule == rule).unwrap();
+            let (crash, start) = (of("crash_loop"), of("node_agent_restarted"));
+            assert_eq!(crash.due_to.as_ref(), Some(&start.id), "at {now}");
+            assert_eq!(start.chain.last().unwrap().obj.name, "web");
+        }
         // found with more restarts than fit since then
         let old = starts(vec![(step(Some(1000), 1010, 812), 1060)]);
         assert_eq!(old.await, [Some((1060, true))]);

@@ -34,7 +34,10 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
-use k8s_openapi::api::{autoscaling::v2::HorizontalPodAutoscaler, core::v1::Pod};
+use k8s_openapi::api::{
+    autoscaling::v2::HorizontalPodAutoscaler,
+    core::v1::{Node, Pod},
+};
 use kube::api::DynamicObject;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -45,10 +48,11 @@ use crate::config::{HistorySettings, Record};
 use crate::objects::{api_failure, api_for, not_found, plain, API_TIMEOUT};
 use crate::server::{bad_request, failure, find_resource, AppState};
 use crate::triage::rules::{builtin_res, crd_res, str_at, workload};
+use crate::triage::steady::{self, Moment, Started, What};
 use crate::triage::{now_s, Session, SourceState, MAX_WAIT};
 use clean::{Change, Marks, Masker};
 use rebuild::{Commit, Gathered, Git, Past};
-use store::{Known, Light, New, Store, Writer, QUIET, TEMPLATE};
+use store::{Known, Light, New, NodeRow, Store, Writer, QUIET, TEMPLATE};
 
 /// A context nobody looked at for this long is no longer recorded.
 const KEEP: i64 = 7 * 86400;
@@ -573,6 +577,47 @@ pub struct Recorder {
     /// Last state of the busy objects, waiting for their turn.
     held: Mutex<HashMap<String, Obs>>,
     clock: Mutex<Clock>,
+}
+
+const BOOT: &str = "start:boot:";
+const AGENT: &str = "start:agent:";
+
+/// The lines about nodes, as what happened to them.
+fn moments(rows: Vec<NodeRow>) -> Vec<Moment> {
+    let mut out: Vec<Moment> = Vec::new();
+    for row in rows {
+        let new = |what| Moment {
+            node: row.name.clone(),
+            what,
+            at: row.at,
+            until: None,
+        };
+        let key = row.key.as_deref().unwrap_or("");
+        if key.starts_with(BOOT) {
+            out.push(new(What::Boot));
+        } else if key.starts_with("event:") && row.summary.starts_with("Rebooted:") {
+            out.push(new(What::BootTold));
+        } else if key.starts_with(AGENT) {
+            out.push(new(What::Agent));
+        }
+        for c in &row.diff {
+            match c.path.as_str() {
+                "/status/kubeletVersion" => out.push(new(What::Upgrade)),
+                "/status/conditions/Ready" if c.new == Some(json!("True")) => {
+                    let mut l = out.iter_mut().rev();
+                    // the one still open, if its beginning was seen
+                    if let Some(m) = l.find(|m| m.what == What::Lost && m.node == row.name) {
+                        m.until.get_or_insert(row.at);
+                    }
+                }
+                "/status/conditions/Ready" if c.old == Some(json!("True")) => {
+                    out.push(new(What::Lost))
+                }
+                _ => {}
+            }
+        }
+    }
+    out
 }
 
 fn has_controller(o: &Value) -> bool {
@@ -1104,6 +1149,82 @@ impl Recorder {
             let r = self.hist.store.add(&self.ctx, &row);
             self.hist.note(r);
             self.hist.touch(&self.ctx);
+        }
+    }
+
+    /// A node's last starts, each written once: the kubelet tells only of the last one.
+    pub fn started(&self, n: &Node, s: &Started, now: i64) {
+        if self.retired() {
+            return;
+        }
+        let Some(uid) = n.metadata.uid.as_deref() else {
+            return;
+        };
+        let hash = hash_of((s.boot, s.agent));
+        let told = Seen {
+            hash,
+            by: 0,
+            late: false,
+            hour: 0,
+            n: 0,
+            written: 0,
+        };
+        let before = self
+            .seen
+            .lock()
+            .unwrap()
+            .insert(format!("starts:{uid}"), told);
+        if before.is_some_and(|b| b.hash == hash) {
+            return; // asked every few minutes, for the same answer
+        }
+        let joined = n.metadata.creation_timestamp.as_ref();
+        let joined = joined.map_or(0, |t| t.0.as_second());
+        let what = steady::service(steady::version(n));
+        let lines = [
+            (BOOT, s.boot, "the machine rebooted".to_string()),
+            (AGENT, s.agent, format!("{what} started again")),
+        ];
+        for (key, at, summary) in lines {
+            let Some(at) = at.filter(|t| *t > joined && *t <= now) else {
+                continue;
+            };
+            // after a boot, its kubelet's start says nothing more
+            let booted = key == AGENT && s.boot.is_some_and(|b| (0..=900).contains(&(at - b)));
+            // a start's time can move by a second between two answers
+            let as_what = if key == BOOT { What::Boot } else { What::Agent };
+            let known = self
+                .node_moments(at - 120)
+                .iter()
+                .any(|m| m.node == s.node && m.what == as_what && (m.at - at).abs() <= 120);
+            if at < self.hist.cutoff(now) || booted || known {
+                continue;
+            }
+            let row = New {
+                at,
+                what: "restart",
+                uid,
+                kind: "Node",
+                res: builtin_res("Node"),
+                name: &s.node,
+                n: 1,
+                summary: &summary,
+                key: Some(&format!("{key}{uid}:{}", at / 60)),
+                ..New::default()
+            };
+            let r = self.hist.store.add(&self.ctx, &row);
+            self.hist.note(r);
+            self.hist.touch(&self.ctx);
+        }
+    }
+
+    /// What is written of the nodes since `from`.
+    pub fn node_moments(&self, from: i64) -> Vec<Moment> {
+        match self.hist.store.of_nodes(&self.ctx, from) {
+            Ok(rows) => moments(rows),
+            Err(e) => {
+                tracing::warn!("history: nodes not read: {e:#}");
+                Vec::new()
+            }
         }
     }
 
@@ -2473,6 +2594,66 @@ mod tests {
         assert!(ids("", "Node//node-1", true).is_empty());
         assert_eq!(ids("app:api", "", true), ["c501"]);
         assert_eq!(ids("", "", true).len(), 3);
+    }
+
+    #[test]
+    fn the_lines_about_a_node_say_what_happened_to_it() {
+        let row =
+            |at, key: Option<&str>, summary: &str, path: &str, old: Value, new: Value| NodeRow {
+                at,
+                name: "agent-1".into(),
+                summary: summary.into(),
+                key: key.map(Into::into),
+                diff: vec![Change {
+                    path: path.into(),
+                    old: Some(old),
+                    new: Some(new),
+                }],
+            };
+        const READY: &str = "/status/conditions/Ready";
+        let l = moments(vec![
+            row(5, None, "", READY, json!("Unknown"), json!("True")), // its beginning wasn't seen
+            row(10, None, "", READY, json!("True"), json!("Unknown")),
+            row(20, None, "", READY, json!("Unknown"), json!("False")),
+            row(30, None, "", READY, json!("False"), json!("True")),
+            row(
+                40,
+                Some("event:x"),
+                "Rebooted: Node agent-1",
+                "",
+                json!(1),
+                json!(1),
+            ),
+            row(
+                50,
+                Some("event:y"),
+                "ImageGCFailed: no",
+                "",
+                json!(1),
+                json!(1),
+            ),
+            row(60, Some("start:agent:u:1"), "", "", json!(1), json!(1)),
+            row(
+                70,
+                None,
+                "",
+                "/status/kubeletVersion",
+                json!("a"),
+                json!("b"),
+            ),
+            row(80, None, "", READY, json!("True"), json!("Unknown")),
+        ]);
+        let got: Vec<_> = l.iter().map(|m| (m.what, m.at, m.until)).collect();
+        assert_eq!(
+            got,
+            [
+                (What::Lost, 10, Some(30)),
+                (What::BootTold, 40, None),
+                (What::Agent, 60, None),
+                (What::Upgrade, 70, None),
+                (What::Lost, 80, None),
+            ]
+        );
     }
 
     #[test]

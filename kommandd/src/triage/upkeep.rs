@@ -14,6 +14,7 @@ use super::rules::{
     builtin_res, crd_res, link, names, plural, r, str_at, time_at, ArgoIndex, Incident, Link, Ref,
     Severity, Snapshot,
 };
+use super::steady;
 use super::tools::{Alert, Disk};
 use crate::apps::Workload;
 
@@ -82,7 +83,12 @@ pub(super) fn rules(s: &Snapshot, now: i64, argo: &ArgoIndex, known: &[Incident]
     out.extend(disks(&s.found.disks, known));
     out.extend(routes(s, now, argo));
     out.extend(s.workloads.iter().filter_map(|w| stopped(w, argo)));
-    let told: Vec<&Incident> = known.iter().chain(&out).collect();
+    // these tell of the past, or of a load: an alert on the same object is news
+    let vague = |i: &&Incident| {
+        steady::PAST.contains(&i.rule)
+            || ["node_cpu", "probes_late", "restarts_often"].contains(&i.rule)
+    };
+    let told: Vec<&Incident> = known.iter().chain(&out).filter(|i| !vague(i)).collect();
     let alerts = alerts(&s.found.alerts, &told);
     out.extend(alerts);
     out
@@ -91,13 +97,13 @@ pub(super) fn rules(s: &Snapshot, now: i64, argo: &ArgoIndex, known: &[Incident]
 // ---- helpers -------------------------------------------------------------------------------
 
 /// "2025-12-06 05:46 UTC"
-fn when(t: i64) -> String {
+pub(super) fn when(t: i64) -> String {
     let t = Timestamp::from_second(t).unwrap_or_default().to_string();
     format!("{} {} UTC", &t[..10], &t[11..16])
 }
 
 /// An incident about one object.
-fn about(
+pub(super) fn about(
     rule: &'static str,
     severity: Severity,
     subject: Ref,
@@ -126,6 +132,8 @@ fn about(
         pods: Vec::new(),
         since: None,
         seen_only: false,
+        due_to: None,
+        reach: None,
         raw: String::new(),
         namespaces: ns.into_iter().collect(),
     }

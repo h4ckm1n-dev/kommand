@@ -652,3 +652,41 @@ test("the cluster's vitals: used and asked for, in words; nothing drawn when the
   assert.equal(vitals({ vitals: { data }, width: 500, height: 800 }, theme()), null);
   assert.equal(vitals({ vitals: {}, width: 1200, height: 800 }, theme()), null);
 });
+
+test("what broke with a node leads, and says since what; alone, the node says when", () => {
+  const { problemsOf, titleOf, impactOf, lasting, nextStep } = logic;
+  const now = 1_765_000_000_000, node = { id: "node_agent_restarted:Node:/server-1", rule: "node_agent_restarted", severity: "warning", title: "k3s restarted on server-1",
+    cause: "k3s started again on server-1.", count: 1, target: null, since: now / 1000 - 6 * 3600, raw: "", subject: { kind: "Node", res: "v1/nodes", namespace: null, name: "server-1" }, chain: [] };
+  const crash = (name, due_to) => ({ id: `crash_loop:Deployment:shop/${name}`, rule: "crash_loop", severity: "critical", title: `${name} keeps crashing`, cause: "It stops.", count: 1,
+    target: { kind: "Pod", name: `${name}-1`, namespace: "shop" }, since: now / 1000 - 6 * 3600 + 30, raw: "", subject: { kind: "Deployment", name, namespace: "shop" }, chain: [], due_to });
+  const [p, other] = problemsOf([crash("api", node.id), crash("web", node.id), crash("old", null), node]);
+  assert.deepEqual(p.members.map((i) => i.id), ["crash_loop:Deployment:shop/api", "crash_loop:Deployment:shop/web", node.id]);
+  assert.equal(p.severity, "critical");
+  assert.equal(titleOf(p), "2 workloads broken since k3s restarted on server-1");
+  assert.equal(titleOf(problemsOf([node, crash("api", node.id)])[0]), "api keeps crashing since k3s restarted on server-1");
+  assert.match(impactOf(p), /^2 workloads/);
+  assert.equal(nextStep(p.lead).key, "p");
+  assert.equal(other.lead.subject.name, "old");
+  assert.equal(lasting(node, now), "6 h ago");
+  assert.equal(nextStep(node).key, "d");
+  const out = (n) => ({ ...node, id: `node_dropped_out:Node:/a${n}`, rule: "node_dropped_out", title: `a${n} dropped out and came back`, subject: { ...node.subject, name: `a${n}` }, due_to: node.id });
+  const [fleet, ...none] = problemsOf([out(1), out(2), node]);
+  assert.equal(none.length, 0);
+  assert.equal(titleOf(fleet), "k3s restarted on server-1");
+  assert.equal(impactOf(fleet), "node, 2 others dropped out around then");
+  const both = problemsOf([out(1), crash("api", node.id), node])[0];
+  assert.equal(titleOf(both), "api keeps crashing since k3s restarted on server-1");
+  // the node's own line went after a day: its crashes stand by themselves
+  assert.equal(problemsOf([crash("api", node.id)])[0].lead.subject.name, "api");
+  assert.equal(impactOf(problemsOf([node])[0]), "node");
+});
+
+test("late probes stand under the CPU of their node: two signs, one problem", () => {
+  const { problemsOf, titleOf, impactOf, nextStep } = logic;
+  const of = (rule, title, due_to) => ({ id: `${rule}:Node:/n1`, rule, severity: "warning", title, cause: "It waits.", count: 1, target: null, since: 1, raw: "", subject: { kind: "Node", res: "v1/nodes", namespace: null, name: "n1" }, chain: [], due_to });
+  const [p, ...rest] = problemsOf([of("probes_late", "Probes time out on n1", "node_cpu:Node:/n1"), of("node_cpu", "n1 is short of CPU", null)]);
+  assert.equal(rest.length, 0);
+  assert.equal(titleOf(p), "n1 is short of CPU");
+  assert.equal(impactOf(p), "node");
+  assert.equal(nextStep(p.lead).key, "enter");
+});

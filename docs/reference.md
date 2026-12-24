@@ -16,7 +16,7 @@ cargo run -p kommandd -- serve [--config PATH]
 Triage: `GET /v1/incidents?ctx=&ns=&since=&wait=` (long poll on `rev`, ≤ 25 s). One session per context
 watches pods, nodes, jobs, and cert-manager `Certificate` / Argo CD `Application` when installed; the rules
 (`kommandd/src/triage/rules.rs`) give incidents with a plain-English cause, the affected workload, a cause
-chain up to the Argo app and its git source, and `counts` (critical and warning incidents; under `pods`, each pod once at its worst severity, `ok` for those no incident names). `ns` keeps
+chain up to the Argo app and its git source, `due_to` (the id of the node incident a crash began with), and `counts` (critical and warning incidents; under `pods`, each pod once at its worst severity, `ok` for those no incident names). `ns` keeps
 cluster-wide incidents and Argo apps deploying there. A session stops 10 min after its last request, unless it
 records the history (below).
 
@@ -124,7 +124,7 @@ History: `GET /v1/history?ctx=&ns=&app=&object=&made=&hours=&cursor=&since=&wait
 `/v1/history/change?id=` (one diff), `/compare?from=&to=`, `/restore?id=` (the object as before a change, for the
 editor) and `/drift` (what differs from git). The triage session's watches also feed a SQLite file,
 `~/.config/kommand/kommandd/history/history.db` (0600, never in the cluster): each change of spec, labels, annotations or
-data as a reversible diff with its time and author (managedFields), plus deletions, restarts and warning events. Recorded: Pods (restarts only), Nodes, Deployments, StatefulSets, DaemonSets, CronJobs, Jobs,
+data as a reversible diff with its time and author (managedFields), plus deletions, restarts (a node's machine and kubelet too, from `/stats/summary`; `triage/steady.rs` counts them) and warning events. Recorded: Pods (restarts only), Nodes, Deployments, StatefulSets, DaemonSets, CronJobs, Jobs,
 Services, Ingresses, IngressRoutes, HTTPRoutes, NetworkPolicies, HPAs, PersistentVolumeClaims, ConfigMaps, Secrets,
 SealedSecrets, Roles, ClusterRoles and their bindings, Certificates, Argo CD Applications. Nothing else (ResourceQuota,
 PersistentVolume, other CRDs…): the view lists them. Status,
