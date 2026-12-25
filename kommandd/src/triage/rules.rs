@@ -12,7 +12,7 @@ use regex::Regex;
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{tools::Found, upkeep};
+use super::{overload, steady, tools::Found, upkeep};
 use crate::apps::{Claim, Route, Service, Workload};
 
 /// A pod waiting to be scheduled for longer than this is an incident.
@@ -86,6 +86,11 @@ pub struct Incident {
     /// The namespaces it hurts (empty: the whole cluster, e.g. a node). An
     /// Argo app counts for the namespaces it deploys to, not only its own.
     pub namespaces: Vec<String>,
+    /// The incident of a node it began or comes with, when there is one.
+    pub due_to: Option<String>,
+    /// What began then and there may come from it.
+    #[serde(skip)]
+    pub reach: Option<steady::Reach>,
 }
 
 /// What the rules look at. CRD objects (cert-manager, Argo CD) stay JSON.
@@ -103,6 +108,10 @@ pub struct Snapshot<'a> {
     pub routes: Vec<&'a Route>,
     pub claims: Vec<&'a Claim>,
     pub found: Arc<Found>,
+    /// What happened to the nodes, as recorded.
+    pub past: Vec<steady::Moment>,
+    /// The probes without an answer in time, of the last hour; none when events aren't followed.
+    pub late: Vec<overload::LateProbe>,
 }
 
 /// Every incident, most urgent first.
@@ -126,6 +135,10 @@ pub fn evaluate(s: &Snapshot, now: i64) -> Vec<Incident> {
     out.extend(failed_jobs(s, &argo));
     out.extend(s.certificates.iter().filter_map(|c| certificate(c, now)));
     out.extend(s.applications.iter().flat_map(|a| application(a)));
+    let past = steady::rules(s, now);
+    out.extend(past);
+    let slow = overload::rules(s, now, &jobs, &argo, &out);
+    out.extend(slow);
     let more = upkeep::rules(s, now, &argo, &out);
     out.extend(more);
     out.sort_by(|a, b| {
@@ -714,6 +727,8 @@ fn pods(
             };
             Incident {
                 seen_only: false,
+                due_to: None,
+                reach: None,
                 id: format!(
                     "{}:{}:{}/{}",
                     f.rule,
@@ -752,6 +767,8 @@ fn node(n: &Node) -> Vec<Incident> {
     let mut out = Vec::new();
     let mk = |rule: &'static str, sev, title: String, cause: String, raw: String, since| Incident {
         seen_only: false,
+        due_to: None,
+        reach: None,
         id: format!("{rule}:Node:/{name}"),
         rule,
         severity: sev,
@@ -878,6 +895,8 @@ fn failed_jobs(s: &Snapshot, argo: &ArgoIndex) -> Vec<Incident> {
         };
         out.push(Incident {
             seen_only: false,
+            due_to: None,
+            reach: None,
             id: format!("job_failed:Job:{ns}/{name}"),
             rule: "job_failed",
             severity: Severity::Warning,
@@ -1008,6 +1027,8 @@ fn certificate(c: &Value, now: i64) -> Option<Incident> {
     cause.push('.');
     Some(Incident {
         seen_only: false,
+        due_to: None,
+        reach: None,
         id: format!("{rule}:Certificate:{}/{name}", ns.unwrap_or("")),
         rule,
         severity,
@@ -1068,6 +1089,8 @@ fn application(app: &Value) -> Vec<Incident> {
     };
     let mk = |rule: &'static str, severity, title: String, cause: String, raw: String| Incident {
         seen_only: false,
+        due_to: None,
+        reach: None,
         id: format!("{rule}:Application:{}/{name}", ns.unwrap_or("")),
         rule,
         severity,

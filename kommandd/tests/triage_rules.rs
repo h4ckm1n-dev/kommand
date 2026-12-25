@@ -1149,3 +1149,589 @@ fn where_alerts_are_asked_for() {
         ]
     );
 }
+
+// ---- nodes that broke and mended themselves ---------------------------------------------------
+
+mod steady_nodes {
+    use super::*;
+    use kommandd::triage::steady::{tie, Moment, Started, What};
+    use kommandd::triage::tools::{started, Alert};
+
+    const H: i64 = 3600;
+
+    /// Ready for a month, unless told otherwise.
+    fn node(name: &str, role: &str, version: &str, ready_since: i64) -> Node {
+        let at = |t: i64| k8s_openapi::jiff::Timestamp::from_second(t).unwrap();
+        y(&format!(
+            "metadata: {{name: {name}, creationTimestamp: \"{}\", labels: {{{role}}}}}\nstatus:\n  \
+             nodeInfo: {{kubeletVersion: {version}, architecture: '', bootID: '', containerRuntimeVersion: '', kernelVersion: '', \
+             kubeProxyVersion: '', machineID: '', operatingSystem: '', osImage: '', systemUUID: ''}}\n  \
+             conditions: [{{type: Ready, status: \"True\", lastTransitionTime: \"{}\"}}]",
+            at(NOW - 60 * 24 * H),
+            at(ready_since),
+        ))
+    }
+    const SERVER: &str = "node-role.kubernetes.io/control-plane: \"true\"";
+    const K3S: &str = "v1.36.5+k3s1";
+    const LONG: i64 = NOW - 30 * 24 * H;
+
+    fn started_at(node: &str, boot: i64, agent: i64) -> Started {
+        Started {
+            node: node.into(),
+            boot: Some(boot),
+            agent: Some(agent),
+        }
+    }
+    fn moment(node: &str, what: What, at: i64, until: Option<i64>) -> Moment {
+        Moment {
+            node: node.into(),
+            what,
+            at,
+            until,
+        }
+    }
+    fn eval(
+        nodes: &[Node],
+        pods: &[Pod],
+        started: Vec<Started>,
+        past: Vec<Moment>,
+    ) -> Vec<Incident> {
+        let found = Found {
+            started,
+            ..Default::default()
+        };
+        evaluate(
+            &Snapshot {
+                nodes: nodes.iter().collect(),
+                pods: pods.iter().collect(),
+                found: found.into(),
+                past,
+                ..Default::default()
+            },
+            NOW,
+        )
+    }
+    fn rules(l: &[Incident]) -> Vec<&str> {
+        l.iter().map(|i| i.rule).collect()
+    }
+
+    #[test]
+    fn a_kubelet_tells_when_it_and_its_machine_started() {
+        let body = y(r#"
+node:
+  startTime: "2025-10-01T00:00:00Z"
+  systemContainers: [{name: pods, startTime: "2025-10-01T00:00:20Z"}, {name: kubelet, startTime: "2025-12-01T00:00:00Z"}]
+"#);
+        let s = started("server-1", &body);
+        assert_eq!(s.boot, Some(1_759_276_800));
+        assert_eq!(s.agent, Some(1_764_547_200));
+        let none = started("server-1", &Value::Null);
+        assert_eq!((none.boot, none.agent), (None, None));
+    }
+
+    #[test]
+    fn k3s_that_restarts_is_not_a_reboot_and_stays_shown_for_a_day() {
+        let nodes = [node("server-1", SERVER, K3S, LONG)];
+        let at = NOW - 6 * H;
+        let l = eval(&nodes, &[], vec![started_at("server-1", LONG, at)], vec![]);
+        assert_eq!(rules(&l), ["node_agent_restarted"]);
+        assert_eq!(l[0].title, "k3s restarted on server-1");
+        assert_eq!((l[0].since, l[0].severity), (Some(at), Severity::Warning));
+        assert!(l[0].cause.contains("did not reboot"), "{}", l[0].cause);
+        assert!(
+            l[0].cause.contains("Its API server stopped with it"),
+            "{}",
+            l[0].cause
+        );
+
+        let l = eval(
+            &nodes,
+            &[],
+            vec![started_at("server-1", LONG, NOW - 25 * H)],
+            vec![],
+        );
+        assert!(l.is_empty(), "{:?}", rules(&l));
+        // an agent's API is elsewhere
+        let l = eval(
+            &[node("agent-1", "", K3S, LONG)],
+            &[],
+            vec![started_at("agent-1", LONG, at)],
+            vec![],
+        );
+        assert!(!l[0].cause.contains("API"), "{}", l[0].cause);
+    }
+
+    #[test]
+    fn restarts_are_counted_with_the_history_each_once() {
+        let nodes = [node("server-1", SERVER, K3S, LONG)];
+        let past = |hours: &[i64]| -> Vec<Moment> {
+            let of = |h: &i64| moment("server-1", What::Agent, NOW - h * H, None);
+            hours.iter().map(of).collect()
+        };
+        // the last one is in both
+        let live = || vec![started_at("server-1", LONG, NOW - 2 * H + 5)];
+        let l = eval(&nodes, &[], live(), past(&[50, 2]));
+        assert!(l[0].cause.contains("saw this 2 times"), "{}", l[0].cause);
+        assert_eq!(l[0].severity, Severity::Warning);
+        let l = eval(&nodes, &[], live(), past(&[20, 10, 2]));
+        assert!(l[0].cause.contains("saw this 3 times"), "{}", l[0].cause);
+        assert_eq!(l[0].severity, Severity::Critical);
+        // older than a week: not counted
+        let l = eval(&nodes, &[], live(), past(&[24 * 8, 2]));
+        assert!(!l[0].cause.contains("saw this"), "{}", l[0].cause);
+    }
+
+    #[test]
+    fn a_reboot_explains_the_kubelet_and_the_absence_that_came_with_it() {
+        let boot = NOW - 3 * H;
+        let nodes = [node("agent-1", "", K3S, boot + 90)];
+        let past = vec![
+            moment("agent-1", What::Lost, boot - 40, Some(boot + 90)),
+            moment("agent-1", What::BootTold, boot + 80, None),
+        ];
+        let l = eval(
+            &nodes,
+            &[],
+            vec![started_at("agent-1", boot, boot + 60)],
+            past,
+        );
+        assert_eq!(rules(&l), ["node_rebooted"]);
+        assert!(
+            !l[0].cause.contains("saw this"),
+            "one reboot: {}",
+            l[0].cause
+        );
+    }
+
+    #[test]
+    fn a_machine_that_reboots_again_and_again_is_counted_each_time() {
+        const M: i64 = 60;
+        let nodes = [node("agent-1", "", K3S, NOW - 9 * M)];
+        let start = |ago: i64| started_at("agent-1", NOW - ago * M, NOW - ago * M + 40);
+        let boot = |ago: i64| moment("agent-1", What::Boot, NOW - ago * M, None);
+        let told = |ago: i64| moment("agent-1", What::BootTold, NOW - ago * M + 45, None);
+        // each start and its event: six, not twelve
+        let past = [60, 50, 40, 30, 20, 10].iter();
+        let l = eval(
+            &nodes,
+            &[],
+            vec![start(10)],
+            past.flat_map(|m| [boot(*m), told(*m)]).collect(),
+        );
+        assert_eq!(rules(&l), ["node_rebooted"]);
+        assert!(l[0].cause.contains("saw this 6 times"), "{}", l[0].cause);
+        assert_eq!(
+            (l[0].since, l[0].severity),
+            (Some(NOW - 10 * M), Severity::Critical)
+        );
+        // the first one happened between two readings: only its event tells
+        let l = eval(
+            &nodes,
+            &[],
+            vec![start(10)],
+            vec![told(30), boot(10), told(10)],
+        );
+        assert_eq!(rules(&l), ["node_rebooted"]);
+        assert!(l[0].cause.contains("saw this 2 times"), "{}", l[0].cause);
+    }
+
+    #[test]
+    fn a_start_hides_neither_the_outage_it_ended_nor_the_next_ones() {
+        let at = NOW - 3 * H;
+        let nodes = [node("agent-1", "", K3S, at + 60)];
+        let lost = |from, to| moment("agent-1", What::Lost, from, Some(to));
+        let live = || vec![started_at("agent-1", LONG, at)];
+        let l = eval(&nodes, &[], live(), vec![lost(at - 2 * H, at + 60)]);
+        assert_eq!(rules(&l), ["node_dropped_out", "node_agent_restarted"]);
+        assert!(l[0].cause.contains("for 121 minutes"), "{}", l[0].cause);
+        // out for a moment, as it starts: the same thing
+        let l = eval(&nodes, &[], live(), vec![lost(at - 20, at + 60)]);
+        assert_eq!(rules(&l), ["node_agent_restarted"]);
+        // and out again later
+        let again = [3, 7, 12].map(|m| lost(at + m * 60 + 1, at + m * 60 + 50));
+        let l = eval(&nodes, &[], live(), again.into());
+        let out = l.iter().find(|i| i.rule == "node_dropped_out").unwrap();
+        assert!(out.cause.contains("saw this 3 times"), "{}", out.cause);
+        assert_eq!(out.severity, Severity::Critical);
+    }
+
+    #[test]
+    fn nodes_that_dropped_out_as_the_server_restarted_go_with_it() {
+        let at = NOW - 3 * H;
+        let nodes = [
+            node("server-1", SERVER, K3S, LONG),
+            node("agent-1", "", K3S, at + 80),
+            node("agent-2", "", K3S, at + 80),
+        ];
+        let past = ["agent-1", "agent-2"].map(|n| moment(n, What::Lost, at, Some(at + 80)));
+        let l = eval(
+            &nodes,
+            &[],
+            vec![started_at("server-1", LONG, at)],
+            past.into(),
+        );
+        let id = &l
+            .iter()
+            .find(|i| i.rule == "node_agent_restarted")
+            .unwrap()
+            .id;
+        assert_eq!(
+            l.iter().filter(|i| i.due_to.as_ref() == Some(id)).count(),
+            2
+        );
+    }
+
+    #[test]
+    fn a_node_that_dropped_out_is_told_with_or_without_a_history() {
+        let (from, to) = (NOW - 17 * H, NOW - 17 * H + 144);
+        let nodes = [
+            node("agent-1", "", K3S, to),
+            node("server-1", SERVER, K3S, LONG),
+        ];
+        let l = eval(&nodes, &[], vec![], vec![]);
+        assert_eq!(rules(&l), ["node_dropped_out"]);
+        assert!(
+            l[0].cause.contains("since when isn't known"),
+            "{}",
+            l[0].cause
+        );
+
+        let past = || vec![moment("agent-1", What::Lost, from, Some(to))];
+        let l = eval(&nodes, &[], vec![], past());
+        assert!(l[0].cause.contains("for 2 minutes"), "{}", l[0].cause);
+        assert_eq!(l[0].since, Some(from));
+        // a history that slept saw it back hours later: one absence, as long as the cluster says
+        let slept = vec![moment("agent-1", What::Lost, from, Some(to + 9 * H))];
+        let l = eval(&nodes, &[], vec![], slept);
+        assert!(l[0].cause.contains("for 2 minutes"), "{}", l[0].cause);
+        assert!(!l[0].cause.contains("saw this"), "{}", l[0].cause);
+        // the server restarted meanwhile: said, not claimed as the cause
+        let l = eval(
+            &nodes,
+            &[],
+            vec![started_at("server-1", LONG, to - 10)],
+            past(),
+        );
+        let i = l.iter().find(|i| i.rule == "node_dropped_out").unwrap();
+        assert!(i.cause.contains("at about the same time"), "{}", i.cause);
+    }
+
+    #[test]
+    fn what_is_expected_stays_quiet() {
+        let at = NOW - 2 * H;
+        // a node that joined, an upgrade, a cluster on a laptop
+        let mut new = node("new", "", K3S, at);
+        new.metadata.creation_timestamp = Some(y("\"2025-12-06T03:40:00Z\""));
+        assert!(eval(&[new], &[], vec![started_at("new", at - 600, at)], vec![]).is_empty());
+        let up = vec![moment("server-1", What::Upgrade, at + 30, None)];
+        let server = [node("server-1", SERVER, K3S, at + 40)];
+        let l = eval(&server, &[], vec![started_at("server-1", LONG, at)], up);
+        assert!(l.is_empty(), "{:?}", rules(&l));
+        // seen hours later, by a Kommand that slept meanwhile
+        let late = vec![moment("server-1", What::Upgrade, NOW - 60, None)];
+        let l = eval(&server, &[], vec![started_at("server-1", LONG, at)], late);
+        assert!(l.is_empty(), "{:?}", rules(&l));
+        for desk in ["orbstack", "kind-control-plane", "dev-control-plane"] {
+            let mut n = [node(desk, SERVER, K3S, at)];
+            if desk.starts_with("dev") {
+                n[0].spec = Some(y("providerID: kind://docker/dev/dev-control-plane"));
+            }
+            assert!(eval(&n, &[], vec![started_at(desk, at, at)], vec![]).is_empty());
+        }
+        // still out: the rule of now says it
+        let mut out = node("agent-1", "", K3S, at);
+        out.status.as_mut().unwrap().conditions.as_mut().unwrap()[0].status = "Unknown".into();
+        let l = eval(
+            &[out],
+            &[],
+            vec![],
+            vec![moment("agent-1", What::Lost, at, None)],
+        );
+        assert_eq!(rules(&l), ["node_not_ready"]);
+    }
+
+    #[test]
+    fn an_alert_on_a_node_shows_though_it_restarted_earlier() {
+        let found = Found {
+            started: vec![started_at("server-1", LONG, NOW - 6 * H)],
+            alerts: vec![Alert {
+                labels: [
+                    ("alertname", "KubeletTooManyPods"),
+                    ("severity", "critical"),
+                    ("node", "server-1"),
+                ]
+                .map(|(k, v)| (k.into(), v.into()))
+                .into(),
+                text: None,
+                since: Some(NOW - 60),
+            }],
+            ..Default::default()
+        };
+        let nodes = [node("server-1", SERVER, K3S, LONG)];
+        let l = evaluate(
+            &Snapshot {
+                nodes: nodes.iter().collect(),
+                found: found.into(),
+                ..Default::default()
+            },
+            NOW,
+        );
+        assert_eq!(rules(&l), ["alert", "node_agent_restarted"]);
+    }
+
+    #[test]
+    fn crashes_that_began_with_it_are_tied_to_it() {
+        let at = NOW - 2 * H;
+        let on = |suffix: &str, node: &str, since: &str| {
+            let mut p = web_pod(suffix, CRASH);
+            p.spec.as_mut().unwrap().node_name = Some(node.into());
+            p.metadata.labels = None;
+            p.metadata.owner_references = None;
+            p.status.as_mut().unwrap().conditions = Some(y(&format!(
+                "[{{type: Ready, status: \"False\", lastTransitionTime: \"{since}\"}}]"
+            )));
+            let c = &mut p
+                .status
+                .as_mut()
+                .unwrap()
+                .container_statuses
+                .as_mut()
+                .unwrap()[0];
+            let end = c.last_state.as_mut().unwrap().terminated.as_mut().unwrap();
+            end.finished_at = Some(y(&format!("\"{since}\"")));
+            // its last run began after the pod stopped being Ready: that is when the loop began
+            end.started_at = end.finished_at.clone();
+            p
+        };
+        // NOW - 2 h = 03:46:40
+        let pods = [
+            on("same", "agent-1", "2025-12-06T03:47:30Z"),
+            on("other", "server-1", "2025-12-06T03:47:30Z"),
+            on("before", "agent-1", "2025-12-06T01:00:00Z"),
+        ];
+        let nodes = [node("agent-1", "", K3S, LONG)];
+        let mut l = eval(&nodes, &pods, vec![started_at("agent-1", LONG, at)], vec![]);
+        tie(&mut l, &pods.iter().collect::<Vec<_>>());
+        let i = l.iter().find(|i| i.rule == "node_agent_restarted").unwrap();
+        let tied: Vec<_> = l
+            .iter()
+            .filter(|x| x.due_to.as_ref() == Some(&i.id))
+            .map(|x| x.subject.name.as_str())
+            .collect();
+        assert_eq!(tied, ["web-5d9f8b7c4-same"]);
+        assert!(
+            i.cause
+                .contains("1 pod restarted around then: shop/web-5d9f8b7c4-same"),
+            "{}",
+            i.cause
+        );
+        assert_eq!(i.chain.len(), 2);
+
+        // a server alone: other nodes feel it at once, not minutes later; and each restart has its own
+        let nodes = [node("server-1", SERVER, K3S, LONG)];
+        let pods = [
+            on("soon", "agent-1", "2025-12-06T03:47:30Z"),
+            on("later", "agent-1", "2025-12-06T03:52:00Z"),
+            on("earlier", "agent-1", "2025-12-06T00:47:00Z"),
+        ];
+        let past = vec![moment("server-1", What::Agent, at - 3 * H, None)];
+        let mut l = eval(&nodes, &pods, vec![started_at("server-1", LONG, at)], past);
+        tie(&mut l, &pods.iter().collect::<Vec<_>>());
+        let mut tied: Vec<_> = l
+            .iter()
+            .filter(|x| x.due_to.is_some())
+            .map(|x| x.subject.name.as_str())
+            .collect();
+        tied.sort_unstable();
+        assert_eq!(tied, ["web-5d9f8b7c4-earlier", "web-5d9f8b7c4-soon"]);
+    }
+}
+
+// ---- what works, but badly ----------------------------------------------------------------------
+
+mod overloaded {
+    use super::*;
+    use k8s_openapi::api::core::v1::Event;
+    use kommandd::triage::overload::{late_probe, CpuWait, LateProbe};
+    use kommandd::triage::tools::cpu_wait;
+
+    fn eval(pods: &[Pod], found: Found, late: Vec<LateProbe>) -> Vec<Incident> {
+        evaluate(
+            &Snapshot {
+                pods: pods.iter().collect(),
+                found: found.into(),
+                late,
+                ..Default::default()
+            },
+            NOW,
+        )
+    }
+    fn waits(share: f64) -> Found {
+        Found {
+            cpu: vec![CpuWait {
+                node: "n1".into(),
+                share,
+            }],
+            ..Default::default()
+        }
+    }
+    /// `n` pods on n1, whose probes had no answer `ago` seconds ago.
+    fn slow(n: usize, ago: i64) -> (Vec<Pod>, Vec<LateProbe>) {
+        let pod = |i| {
+            y(&format!(
+                "metadata: {{name: p{i}, namespace: shop}}\nspec: {{nodeName: n1, containers: []}}"
+            ))
+        };
+        let late = |i| LateProbe {
+            namespace: "shop".into(),
+            pod: format!("p{i}"),
+            at: NOW - ago,
+        };
+        ((0..n).map(pod).collect(), (0..n).map(late).collect())
+    }
+
+    #[test]
+    fn a_node_that_waits_for_its_cpu() {
+        let body = y("node: {cpu: {psi: {some: {avg300: 70.82}, full: {avg300: 0}}}}");
+        assert_eq!(cpu_wait("n1", &body), waits(70.82).cpu.pop());
+        assert_eq!(
+            cpu_wait("n1", &y("node: {cpu: {}}")),
+            None,
+            "an older kubelet"
+        );
+        let l = eval(&[], waits(70.82), vec![]);
+        assert_eq!(
+            (l[0].rule, l[0].title.as_str()),
+            ("node_cpu", "n1 is short of CPU")
+        );
+        assert!(l[0].cause.contains("71 %"), "{}", l[0].cause);
+        assert!(eval(&[], waits(39.0), vec![]).is_empty());
+    }
+
+    #[test]
+    fn many_late_probes_are_the_nodes_problem_and_go_with_its_cpu() {
+        let event = |reason: &str, message: &str| -> Option<LateProbe> {
+            late_probe(&y::<Event>(&format!(
+                "metadata: {{}}\nreason: {reason}\nmessage: '{message}'\nlastTimestamp: \"2025-12-06T05:40:00Z\"\ninvolvedObject: {{kind: Pod, namespace: shop, name: p1}}"
+            )))
+        };
+        let get = "Readiness probe failed: Get \"http://10.0.0.1/\": ";
+        assert_eq!(
+            event("Unhealthy", &format!("{get}context deadline exceeded"))
+                .unwrap()
+                .at,
+            NOW - 400
+        );
+        assert!(event("Unhealthy", "Liveness probe failed: command timed out: x").is_some());
+        assert_eq!(
+            event("Unhealthy", &format!("{get}connection refused")),
+            None
+        );
+        assert_eq!(event("BackOff", "timed out"), None);
+
+        let (pods, late) = slow(5, 60);
+        let l = eval(&pods, Found::default(), late.clone());
+        assert_eq!((l[0].rule, l[0].due_to.as_ref()), ("probes_late", None));
+        assert!(l[0].cause.contains("5 pods on n1"), "{}", l[0].cause);
+        let l = eval(&pods, waits(70.0), late);
+        let id = |rule| l.iter().find(|i| i.rule == rule).unwrap();
+        assert_eq!(id("probes_late").due_to.as_ref(), Some(&id("node_cpu").id));
+
+        for (n, ago) in [(4, 60), (5, 1900)] {
+            let (pods, late) = slow(n, ago);
+            assert!(
+                eval(&pods, Found::default(), late).is_empty(),
+                "{n} pods, {ago} s ago"
+            );
+        }
+        assert!(
+            eval(&[], Found::default(), slow(5, 60).1).is_empty(),
+            "pods that went"
+        );
+    }
+
+    /// Runs now, restarted `n` times in `days`, last `hours` ago with `code`.
+    fn restarted(suffix: &str, n: i32, days: i64, hours: i64, code: i32) -> Pod {
+        let at = |t: i64| k8s_openapi::jiff::Timestamp::from_second(t).unwrap();
+        let mut p = web_pod(suffix, &format!("    state: {{running: {{startedAt: \"{0}\"}}}}\n    lastState: {{terminated: {{exitCode: {code}, finishedAt: \"{0}\"}}}}", at(NOW - hours * 3600)));
+        p.metadata.creation_timestamp = Some(y(&format!("\"{}\"", at(NOW - days * 86400))));
+        let c = &mut p
+            .status
+            .as_mut()
+            .unwrap()
+            .container_statuses
+            .as_mut()
+            .unwrap()[0];
+        (c.restart_count, c.ready) = (n, true);
+        p
+    }
+
+    #[test]
+    fn restarts_that_never_make_a_crash_loop() {
+        let one = |n, days, hours, code| {
+            let l = eval(
+                &[restarted("a", n, days, hours, code)],
+                Found::default(),
+                vec![],
+            );
+            l.into_iter().map(|i| (i.rule, i.cause)).collect::<Vec<_>>()
+        };
+        let l = one(300, 48, 17, 0);
+        assert_eq!(l[0].0, "restarts_often");
+        assert!(
+            l[0].1.contains("restarted 300 times in 48 days"),
+            "{}",
+            l[0].1
+        );
+        assert!(one(10, 5, 5, 0).is_empty(), "twice a day");
+        assert!(one(9, 1, 5, 1).is_empty(), "too few");
+        assert!(one(300, 48, 25, 0).is_empty(), "quiet for a day");
+        assert_eq!(one(12, 0, 5, 1).len(), 1, "young pod");
+
+        // once for the workload, by the worst
+        let pods = [restarted("a", 20, 2, 5, 1), restarted("b", 40, 2, 5, 137)];
+        let l = eval(&pods, Found::default(), vec![]);
+        assert_eq!((l.len(), l[0].count), (1, 2));
+        assert_eq!(l[0].subject.name, "web");
+        assert!(l[0].cause.contains("40 times"), "{}", l[0].cause);
+        // while it crashes, that rule says it
+        let mut crash = restarted("a", 40, 2, 0, 1);
+        crash
+            .status
+            .as_mut()
+            .unwrap()
+            .container_statuses
+            .as_mut()
+            .unwrap()[0]
+            .ready = false;
+        let l = eval(&[crash], Found::default(), vec![]);
+        assert_eq!(l.iter().map(|i| i.rule).collect::<Vec<_>>(), ["crash_loop"]);
+    }
+
+    #[test]
+    fn an_autoscaler_that_cannot_scale_but_not_one_put_to_sleep() {
+        let hpa = |reason: &str, at: &str| {
+            let o = format!("{{apiVersion: autoscaling/v2, metadata: {{name: web, namespace: shop}}, spec: {{scaleTargetRef: {{kind: Deployment, name: web}}}}, status: {{conditions: [{{type: AbleToScale, status: 'True'}}, {{type: ScalingActive, status: 'False', reason: {reason}, message: no metrics., lastTransitionTime: '{at}'}}]}}}}");
+            eval(
+                &[],
+                found("autoscaling/HorizontalPodAutoscaler", &[&o]),
+                vec![],
+            )
+        };
+        let l = hpa("FailedGetResourceMetric", "2025-12-06T05:00:00Z");
+        assert_eq!(
+            (l[0].rule, l[0].severity),
+            ("autoscaler_stuck", Severity::Warning)
+        );
+        assert!(
+            l[0].cause.ends_with("whatever the load: no metrics."),
+            "{}",
+            l[0].cause
+        );
+        assert!(hpa("ScalingDisabled", "2025-12-06T05:00:00Z").is_empty());
+        assert!(
+            hpa("FailedGetResourceMetric", "2025-12-06T05:42:00Z").is_empty(),
+            "4 minutes"
+        );
+    }
+}

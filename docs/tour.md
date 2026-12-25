@@ -15,7 +15,7 @@ Every page, on a demo cluster where a deployment has just gone wrong. All names 
 - Below: the cause in plain words, the next step as a button, the changes made before it, and the chain from the pod up to git.
 - A change shown there is a lead. Kommand never says it is the cause.
 
-The [13 rules](triage.md) are listed with their thresholds.
+The [30 rules](triage.md) are listed with their thresholds.
 
 ### A prompt to fix it
 

@@ -108,8 +108,10 @@ export function causeKey(inc) {
 /** Whether what they share is the cause itself (one object, an image that doesn't exist), not just the symptom. */
 export const sameCause = (p) => p.lead.rule === "config" || (p.lead.rule === "image_pull" && /does not exist|invalid image name/.test(p.lead.cause));
 
+/** Over by itself, and shown because it happened: the time is when, not since when. */
+const PAST = new Set(["node_rebooted", "node_agent_restarted", "node_dropped_out"]);
 /** A node takes everything on it down; then what stops pods, then what only announces trouble. */
-const WEIGHT = { node_not_ready: 0, crash_loop: 1, config: 1, image_pull: 1, oom_killed: 1, unschedulable: 1, not_ready: 1, node_pressure: 2, cert_not_ready: 2, argo_health: 3, argo_sync: 4, cert_expiry: 4, job_failed: 5,
+const WEIGHT = { node_not_ready: 0, node_agent_restarted: 1, node_rebooted: 1, node_dropped_out: 1, node_cpu: 2, probes_late: 2, restarts_often: 3, autoscaler_stuck: 4, crash_loop: 1, config: 1, image_pull: 1, oom_killed: 1, unschedulable: 1, not_ready: 1, node_pressure: 2, cert_not_ready: 2, argo_health: 3, argo_sync: 4, cert_expiry: 4, job_failed: 5,
   volume_lost: 1, route_dead: 2, disk_full: 2, volume_full: 2, volume_degraded: 2, backup_failed: 3, alert: 3, tool_stopped: 4, backup_off: 4, cron_missed: 4 };
 const appKey = (r) => `${r.namespace ?? ""}/${r.name}`;
 
@@ -141,11 +143,12 @@ export function problemsOf(incidents) {
   const list = Array.isArray(incidents) ? incidents : [];
   const groups = new Map(), byApp = new Map();
   const health = list.filter((i) => i.rule === "argo_health");
+  const ids = new Set(list.map((i) => i.id));
   for (const inc of list) {
     if (inc.rule === "argo_health") continue;
-    const k = causeKey(inc) ?? inc.id;
+    const k = ids.has(inc.due_to) ? inc.due_to : causeKey(inc) ?? inc.id; // began with what happened to a node
     if (!groups.has(k)) groups.set(k, { members: [], effects: [], causes: new Map() });
-    groups.get(k).members.push(inc);
+    groups.get(k).members[inc.id === k ? "unshift" : "push"](inc); // the node leads what comes with it
     if (inc.rule === "argo_sync" || inc.rule === "job_failed") continue; // neither makes an app unhealthy
     for (const l of inc.chain ?? []) if (l.kind === "Application") byApp.set(appKey(l), [...(byApp.get(appKey(l)) ?? []), [groups.get(k), inc]]);
   }
@@ -159,6 +162,7 @@ export function problemsOf(incidents) {
     if (!why.length) groups.set(h.id, { members: [h], effects: [], causes: new Map(), near: inside.map(([, inc]) => inc) });
   }
   const out = [...groups.values()].map((g) => {
+    g.members.sort((a, b) => PAST.has(a.rule) - PAST.has(b.rule)); // but what is broken now leads what is over
     const all = [...g.members, ...g.effects], at = all.map((i) => i.since).filter((s) => typeof s === "number");
     return { ...g, id: g.members[0].id, lead: g.members[0], severity: all.some((i) => i.severity === "critical") ? "critical" : "warning",
       pods: g.members.reduce((n, i) => n + (i.target ? i.count ?? 1 : 0), 0), since: at.length ? Math.min(...at) : null };
@@ -181,10 +185,17 @@ export const effectsOf = (p, inc) => p.effects.filter((h) => p.causes.get(h.id)?
 
 const s = (n) => (n > 1 ? "s" : "");
 
+/** What a node went through as these began, when they are shown with it. */
+const fellWith = (p) => (PAST.has(p.lead.rule) ? null : p.members.find((i) => PAST.has(i.rule))) ?? null;
+const brokenNow = (p) => p.members.filter((i) => !PAST.has(i.rule)).length;
+
 /** The row's title: the lead's, or what the incidents of one cause share. */
 export function titleOf(p) {
   const n = p.members.length, x = p.lead.subject ?? {}, own = String(p.lead.title ?? "").replace(/: \d+ pods — /, " "); // the pods are counted under it
   if (n < 2) { const b = blamed(p.lead); return b ? `${x.name}: ${b.kind} ${b.name}${b.note === "not found" ? "" : ","} ${b.note}` : own; }
+  const past = fellWith(p);
+  if (past) return `${brokenNow(p) > 1 ? `${brokenNow(p)} workloads broken` : own} since ${past.title}`;
+  if (PAST.has(p.lead.rule)) return own;
   const same = p.members.every((i) => i.subject?.name === x.name);
   if (same) return own;
   const b = blamed(p.lead), image = /"(?:[^"]*\/)?([^"/]+)"/.exec(p.lead.cause)?.[1];
@@ -193,7 +204,7 @@ export function titleOf(p) {
     cert_not_ready: `${n} certificates not valid`, argo_sync: `${n} syncs failing` }[p.lead.rule] || p.lead.title;
 }
 
-const KIND = { Node: "node", Job: "job", Certificate: "certificate", Application: "Argo CD application", CronJob: "scheduled job", PersistentVolumeClaim: "volume claim", Backup: "backup", Schedule: "backup schedule", ScheduledBackup: "backup schedule", BackupStorageLocation: "backup storage", Ingress: "route", IngressRoute: "route", HTTPRoute: "route", Alert: "alert" };
+const KIND = { Node: "node", HorizontalPodAutoscaler: "autoscaler", Job: "job", Certificate: "certificate", Application: "Argo CD application", CronJob: "scheduled job", PersistentVolumeClaim: "volume claim", Backup: "backup", Schedule: "backup schedule", ScheduledBackup: "backup schedule", BackupStorageLocation: "backup storage", Ingress: "route", IngressRoute: "route", HTTPRoute: "route", Alert: "alert" };
 /** Where a problem is felt: its namespaces; for an Argo CD app, those it deploys to rather than Argo's own. */
 export const placesOf = (p) => [...new Set(p.members.flatMap((i) => {
   const x = i.subject ?? {}, to = x.kind === "Application" ? (i.namespaces ?? []).filter((n) => n !== x.namespace) : [];
@@ -203,7 +214,10 @@ export const placesOf = (p) => [...new Set(p.members.flatMap((i) => {
 /** What is hit, in words: "3 workloads, same symptom · 6 pods · degrades 2 applications", or what it is ("node"). */
 export function impactOf(p) {
   const words = [], kind = KIND[p.lead.subject?.kind];
-  if (p.members.length > 1) words.push(`${p.members.length} ${kind ? `${kind}s` : "workloads"}${sameCause(p) ? "" : ", same symptom"}`);
+  if (fellWith(p)) words.push(`${brokenNow(p)} workload${s(brokenNow(p))}`);
+  else if (PAST.has(p.lead.rule) && p.members.length > 1) words.push(`node, ${p.members.length - 1} other${s(p.members.length - 1)} dropped out around then`);
+  else if (p.members.length > 1 && p.members.every((i) => i.subject?.kind === "Node" && i.subject.name === p.lead.subject.name)) words.push("node"); // two signs of one node
+  else if (p.members.length > 1) words.push(`${p.members.length} ${kind ? `${kind}s` : "workloads"}${sameCause(p) ? "" : ", same symptom"}`);
   else if (kind && !p.pods) words.push(kind);
   if (p.pods && !(p.members.length > 1 && p.pods === p.members.length)) words.push(`${p.pods} pod${s(p.pods)}`);
   if (p.effects.length === 1) words.push(`degrades ${p.effects[0].subject.name}`);
@@ -219,10 +233,11 @@ export function ageOf(inc, since = inc.since, now = Date.now()) {
   if (!seenOnly(inc) || typeof since !== "number") return ago(since, now);
   return now / 1000 - since < 60 ? "just seen" : `≥ ${ago(since, now)}`;
 }
-/** The same as a phrase: "for 1 d", "for at least 6 min". */
+/** The same as a phrase: "for 1 d", "for at least 6 min", "1 d ago". */
 export function lasting(inc, now = Date.now()) {
   if (typeof inc?.since !== "number") return "start unknown";
   const age = ageOf(inc, inc.since, now);
+  if (PAST.has(inc.rule)) return `${age} ago`;
   return age.startsWith("just") ? age : `for ${age.replace("≥", "at least")}`;
 }
 
@@ -240,7 +255,8 @@ export function nextStep(inc, readOnly = false, ctx = null) {
     crash_loop: ["p", "Read the logs from before it stopped"], oom_killed: ["y", "See the memory limit in the YAML"], not_ready: ["l", "Read the logs"],
     image_pull: ["y", "Check the image in the YAML"], unschedulable: ["y", "See the resources requested in the YAML"],
     config: b && b.note !== "not found" ? ["gd", `Open the ${b.kind} ${b.name}`] : ["y", b ? `See where the YAML asks for ${b.name}` : "Check the configuration in the YAML"],
-    node_not_ready: ["d", "Read the node's status"], node_pressure: ["d", "Read the node's status"], job_failed: ["d", "Read the job's events"],
+    node_not_ready: ["d", "Read the node's status"], node_pressure: ["d", "Read the node's status"], node_rebooted: ["d", "Read the node's events"], node_agent_restarted: ["d", "Read the node's events"], node_dropped_out: ["d", "Read the node's events"], node_cpu: ["enter", "Open the node to see its pods"], probes_late: ["enter", "Open the node to see its pods"],
+    restarts_often: ["p", "Read the logs from before it stopped"], autoscaler_stuck: ["d", "Read its status"], job_failed: ["d", "Read the job's events"],
     cert_not_ready: ["d", "Read the certificate's events"], cert_expiry: ["d", "Read the certificate's events"],
     argo_health: ["d", "Read the status Argo CD sees"], argo_sync: ["d", inc.severity === "critical" ? "Read the sync error" : "Read the difference from git"],
     backup_off: ["y", "See its schedule in the YAML"], cron_missed: ["d", "Read its events"], backup_failed: ["d", "Read why in its status"], tool_stopped: ["enter", "Open it to scale it up"],
@@ -282,7 +298,7 @@ export function podShares(data) {
 
 const READ = { Pod: "pods", Node: "nodes", Job: "jobs", Certificate: "certificates", Application: "Argo CD applications",
   Deployment: "deployments", StatefulSet: "stateful sets", DaemonSet: "daemon sets", Tools: "backup and storage tools, disks, alerts",
-  CronJob: "scheduled jobs", Service: "services", PersistentVolumeClaim: "volume claims", Ingress: "ingresses", IngressRoute: "Traefik routes", HTTPRoute: "HTTP routes", Disks: "disks", Alerts: "alerts" };
+  CronJob: "scheduled jobs", Service: "services", PersistentVolumeClaim: "volume claims", Ingress: "ingresses", IngressRoute: "Traefik routes", HTTPRoute: "HTTP routes", Disks: "disks, CPU and restarts of nodes", Autoscalers: "autoscalers", Alerts: "alerts" };
 /** What was looked at before saying all is well: {read, absent, failed, loading}, in words. */
 export function checkedOf(sources) {
   const of = (state) => (Array.isArray(sources) ? sources : []).filter((x) => x.state === state).map((x) => READ[x.kind] ?? x.kind);
