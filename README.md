@@ -18,7 +18,7 @@ Keyboard first. Nothing to install in the cluster. No AI, no account, nothing se
 An `api` pod keeps crashing. Kommand says why, shows that Argo CD deployed `f81bf4d` as it began, and traces the pod up to its git source. The logs from before the crash are one key away: `p`.
 
 > [!NOTE]
-> Version 0.1.0, for **macOS**, built from source. Signed downloads and Linux aren't there yet. [What isn't proven yet](#status) is written down.
+> Version 0.1.0, for **Macs with Apple silicon**. Linux isn't there yet. [What isn't proven yet](#status) is written down.
 
 ## Why
 
@@ -77,7 +77,12 @@ These rules live in the daemon, so no screen can skip them. Your own shell in th
 
 ## Install
 
-You need macOS, Rust, `kubectl`, Zig 0.16 and 4 GiB of free disk.
+You need a Mac with Apple silicon, a kubeconfig and `kubectl`.
+
+1. Download `Kommand-0.1.0-arm64.dmg` from the [releases](https://github.com/h4ckm1n-dev/kommand/releases).
+2. Drag Kommand into Applications, then open it from there.
+
+Or build it, with Rust, Zig 0.16 and 4 GiB of free disk:
 
 ```sh
 brew install zig@0.16
@@ -89,7 +94,7 @@ open -a Kommand
 
 The terminals need [herdr-core](docs/install.md#herdr-core), a separate program: if it is missing, the first window offers to install it.
 
-Run `scripts/install.sh` again to update. Details, optional tools and removal: [install guide](docs/install.md).
+To update, replace the app, or run `scripts/install.sh` again. Details, optional tools and removal: [install guide](docs/install.md).
 
 **Try it on something broken**, on a test cluster:
 
@@ -144,7 +149,7 @@ It works daily on k3s and OrbStack clusters. Before you rely on it, know that:
 - A drain stops if the daemon stops; the node stays cordoned.
 - Who-can is computed from RBAC, so it doesn't see a cloud provider's IAM.
 
-**Next:** signed builds, a tested list of Kubernetes distributions, then Linux.
+**Next:** a tested list of Kubernetes distributions, then Linux.
 
 ## Contribute
 

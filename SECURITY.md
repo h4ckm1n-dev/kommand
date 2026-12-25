@@ -6,7 +6,7 @@ Kommand holds the keys to clusters, so reports are welcome and taken seriously.
 
 **Don't open a public issue.** Use [Report a vulnerability](https://github.com/h4ckm1n-dev/kommand/security/advisories/new) in the repository's Security tab.
 
-Say what you did, what happened, and the version (`git rev-parse --short HEAD`). Leave out real credentials and cluster names.
+Say what you did, what happened, and the version (`kommand_commit` in `Kommand.app/Contents/Resources/build-info.txt`). Leave out real credentials and cluster names.
 
 Only the latest version on `main` gets fixes for now.
 

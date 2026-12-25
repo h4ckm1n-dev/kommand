@@ -18,6 +18,7 @@ import { keyOf } from "../logic/keys.js";
 import * as reader from "./reader.js";
 import { area, scrollKey, field, toTop, waitFirst } from "./frame.js";
 import { MAUVE, PEACH, RED, YELLOW, GREEN, SIZE, theme, mono, accented, yamlLook } from "./look.js";
+import { waitPage } from "./emblem.js";
 import { letter } from "./links.js";
 
 export const editSpec = (p) => ({ mod: "kommand", kind: "dialog", modal: true, width: 0.86, height: 0.86, props: { view: "edit", ...p } });
@@ -195,7 +196,7 @@ export function render(self) {
       .when(self.diff.length > MAX_LINES, (el) => el.child(div().text_color(YELLOW).child(`… ${self.diff.length - MAX_LINES} more lines, not shown`))))
     : self.step === "edit"
       ? reader.render(self, t, self.editor)
-      : div().flex_1().p(20).text_color(t.dim).child(self.error ? "" : "loading…");
+      : div().flex_1().min_h(0).when(!self.error, (el) => el.child(waitPage(t)));
 
   return v_flex().id("k-edit").size_full().bg(t.popover).text_size(SIZE.body).text_color(t.foreground)
     .child(h_flex().h(52).flex_none().pl(20).pr(48).gap(10).items_center().border_b_1().border_color(t.border)

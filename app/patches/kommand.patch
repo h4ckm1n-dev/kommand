@@ -833,10 +833,54 @@ index 43e7cce..09466d8 100644
      }
  }
 diff --git a/src/main.rs b/src/main.rs
-index 34d47aa..759a176 100644
+index 34d47aa..aab2b98 100644
 --- a/src/main.rs
 +++ b/src/main.rs
-@@ -240,7 +240,7 @@ pub fn open_main(core: std::sync::Arc<hc::Core>, requests: async_channel::Receiv
+@@ -90,7 +90,27 @@ fn link_check_path(args: &[String]) -> Option<&std::path::Path> {
+     (!path.starts_with('-') && paths.next().is_none()).then(|| std::path::Path::new(path))
+ }
+ 
++/// Kommand.app's daemon. With it, the app lives in `~/.config/kommand` and its own core session, unless the
++/// environment names another home (then None: that home is someone else's to prepare).
++#[cfg(target_os = "macos")]
++fn kommand_home() -> Option<std::path::PathBuf> {
++    let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
++    let daemon = exe.parent()?.parent()?.join("Resources/bin/kommandd");
++    if !daemon.is_file() || std::env::var_os("HERDR_APP_HOME").is_some() {
++        return None;
++    }
++    let home = std::path::PathBuf::from(std::env::var_os("HOME")?).join(".config/kommand");
++    // Safety: first thing in main, before any thread.
++    unsafe {
++        std::env::set_var("HERDR_APP_HOME", home);
++        std::env::set_var("HC_SESSION", "kommand");
++    }
++    Some(daemon)
++}
++
+ fn main() {
++    #[cfg(target_os = "macos")]
++    let kommandd = kommand_home();
+     let args: Vec<String> = std::env::args().collect();
+     #[cfg(target_os = "macos")]
+     macos_check::startup(&args);
+@@ -135,6 +155,15 @@ fn main() {
+         }
+     }
+ 
++    // After an install or an update: the home's files, and launchd's daemon. It says itself what went wrong, and only
++    // an app that must be moved first (3) doesn't open.
++    #[cfg(target_os = "macos")]
++    if let Some(kommandd) = kommandd
++        && std::process::Command::new(kommandd).args(["setup", "--if-needed"]).status().is_ok_and(|s| s.code() == Some(3))
++    {
++        std::process::exit(1);
++    }
++
+     #[cfg(target_os = "macos")]
+     core_bin::fill_path();
+     tracing_subscriber::fmt()
+@@ -240,7 +269,7 @@ pub fn open_main(core: std::sync::Arc<hc::Core>, requests: async_channel::Receiv
                  // macOS: always see-through, so a layout can draw its own title bar
                  // live; the app drags the window (window/titlebar.rs).
                  titlebar: Some(TitlebarOptions {

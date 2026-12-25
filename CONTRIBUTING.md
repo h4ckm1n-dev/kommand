@@ -26,6 +26,13 @@ Install once, then rebuild only what you change:
 
 `kubectl apply -f demo/broken.yaml` on a test cluster gives you five problems to look at.
 
+## Make a release
+
+1. Set the version in `Cargo.toml`, date it in `CHANGELOG.md`, and commit: the app says which commit it was built from.
+2. Once, save your Apple login: `xcrun notarytool store-credentials kommand`.
+3. `KOMMAND_NOTARY_PROFILE=kommand scripts/make-dmg.sh` builds, signs, has Apple check it, and writes `dist/`.
+4. Try the image on another Mac, then attach it and its `.sha256` to a GitHub release.
+
 ## Before a pull request
 
 ```sh

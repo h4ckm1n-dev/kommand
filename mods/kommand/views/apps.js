@@ -20,6 +20,7 @@ import { usageText, toneOf, fmtOf, pctOf } from "../logic/metrics.js";
 import { fmtInt, gaugeText, percent } from "../logic/charts.js";
 import { donut, limitBar, countdownBar, TONE } from "./charts.js";
 import { MAUVE, RED, YELLOW, GREEN, CARD, SIZE, keyCap, primary, isShort, isTiny, theme } from "./look.js";
+import { waitPage } from "./emblem.js";
 import { confirmSpec } from "./confirm.js";
 import { logsSpec } from "./logs.js";
 import { actOn, say } from "./resources.js";
@@ -522,7 +523,7 @@ function detail(self, t, app) {
   // how tall what stands above the drawing is
   const measured = (el, i) => el.on_size_change((s, cx) => { self.above[i] = s.height / (settings()?.zoom || 1); cx.notify(); });
   const place = at ? spot(self.above[0] + self.above[1] + at.y, at.h + 24) : div().h(0); // the object's place in the drawing, with some room around it
-  const objects = !d ? div().p(20).text_color(t.dim).child("loading…")
+  const objects = !d ? waitPage(t)
     : m.nodes.length ? map(self, t) : div().p(20).text_color(t.dim).child("No Deployment, StatefulSet, DaemonSet or CronJob here: configuration only, or pods run by an operator.");
   return v_flex().id("app-detail").size_full().min_w(0)
     .child(area(self, "app-scroll", measured(about(self, t, app), 0), measured(problems, 1), place, objects)) // one scroll for all: a short window squeezed the drawing to nothing
@@ -544,7 +545,7 @@ function body(self, t, apps) {
       .when(Boolean(self.error.raw), (el) => el.child(keyHint(self, t, "r", "r", self.showRaw ? "hide the details" : "see the details").ml(-4)))
       .when(Boolean(self.error.raw) && self.showRaw, (el) => el.child(small(t.muted, self.error.raw))));
   }
-  if (!self.data || (!apps.length && self.data.complete === false)) return v_flex().p(20).text_color(t.dim).child(loadingText(self.data));
+  if (!self.data || (!apps.length && self.data.complete === false)) return waitPage(t, loadingText(self.data), isTiny(self));
   if (!apps.length) return v_flex().p(20).text_color(t.dim).child(`No application${unread(self) ? " read" : ""}${ns() ? ` in ${ns()}` : ""}`);
   return v_flex().size_full().min_h(0).when(!isTiny(self) && zoomOf(self) !== "app", (el) => el.child(fleet(self, t, apps)))
     .child(div().flex_1().min_h(0).child(split(self, t, LIST(self), { ids: ["list"], el: () => list(self, t, apps) }, { ids: ["app"], el: () => detail(self, t, apps.find((a) => a.id === self.appId)) })));

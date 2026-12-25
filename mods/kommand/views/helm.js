@@ -12,6 +12,7 @@ import { keyOf } from "../logic/keys.js";
 import { moveTo } from "../logic/vim.js";
 import { helmAction, HELM_HINTS, statusOf, sortReleases, newestFirst, releaseId } from "../logic/helm.js";
 import { RED, YELLOW, SIZE, keyCap, theme, TONE } from "./look.js";
+import { waitPage, waitLine } from "./emblem.js";
 import { confirmSpec } from "./confirm.js";
 import { textSpec } from "./text.js";
 import { upgradeSpec } from "./upgrade.js";
@@ -169,7 +170,7 @@ function history(self, t, rel, revs) {
   return v_flex().size_full()
     .child(div().flex_none().px(20).pt(16).pb(10).text_size(SIZE.title).font_semibold().truncate().child(rel ? `Revisions of ${rel.name}` : ""))
     .child(v_flex().id("he-revs").flex_1().min_h(0).px(8).gap(2).overflow_y_scrollbar().track_scroll(self.revScroll)
-      .children(revs ? revs.map(row) : [div().p(8).text_color(self.hist?.error ? RED : t.dim).child(self.hist?.error ?? "loading…")]));
+      .children(revs ? revs.map(row) : [self.hist?.error ? div().p(8).text_color(RED).child(self.hist.error) : waitLine(t).p(8)]));
 }
 
 function hintsOf(self) {
@@ -191,7 +192,7 @@ export function render(self) {
   if (!revs?.length) self.inside = false;
   const body = !ctx() ? div().p(20).text_color(t.dim).child("No context selected: choose a cluster on the left.")
     : self.error ? errorEl(self, t, self.error)
-      : !self.data ? div().p(20).text_color(t.dim).child("helm is reading the releases… On a large or distant cluster this can take a minute.")
+      : !self.data ? waitPage(t, "helm is reading the releases… On a large or distant cluster this can take a minute.")
         : !rels.length ? div().p(20).text_color(t.dim).child(`No Helm release${ns() ? ` in ${ns()}` : ""}. An app deployed by Argo CD creates none, even with a chart.`)
           : split(self, t, { id: "list", axis: "x", room: 1100, at: 0.56, min: [260, 260] }, { ids: ["list"], el: () => list(self, t, rels, rel) }, { ids: ["revisions"], el: () => history(self, t, rel, revs) });
   return v_flex().id("k-helm").size_full().bg(t.background).text_size(SIZE.body).text_color(t.foreground)

@@ -11,6 +11,7 @@ import { moveTo } from "../logic/vim.js";
 import { fmtInt } from "../logic/charts.js";
 import { toolsOf, cellText, fitColumns, lineKey, filterLines, cardText, toolAction, heard } from "../logic/tool.js";
 import { MAUVE, YELLOW, SIZE, keyCap, theme, TONE, isShort, isTiny, fit } from "./look.js";
+import { waitPage, waitLine } from "./emblem.js";
 import { donut } from "./charts.js";
 import { field } from "./frame.js";
 import { say, actOn } from "./resources.js";
@@ -287,7 +288,7 @@ function detail(self, t, table, line, d) {
       .child(div().id("tool-name").text_size(SIZE.title).font_semibold().truncate().tooltip(name).child(name))
       .when(Boolean(d?.actions?.length), (el) => el.child(h_flex().flex_wrap().gap(4).ml(-6).children(d.actions.map(chip)))))
     .child(v_flex().id("tool-detail").flex_1().min_h(0).px(20).pb(16).gap(3).overflow_y_scrollbar().track_scroll(self.objScroll).children(els)
-      .when(Boolean(loading), (el) => el.child(small(t.dim, "reading…"))));
+      .when(Boolean(loading), (el) => el.child(waitLine(t, "reading…"))));
 }
 
 function tabs(self, t, page) {
@@ -313,11 +314,11 @@ export function render(self) {
   const bad = self.tools?.data?.bad ?? [], notes = [...(page?.notes ?? []), ...(page && self.error ? [`Not read again: ${self.error.message}. This is the last reading.`] : [])];
   const body = !ctx() ? div().p(20).text_color(t.dim).child("No context selected: choose a cluster on the left.")
     : self.tools.error ? errorEl(self, t, self.tools.error)
-      : !self.tools.data ? div().p(20).text_color(t.dim).child("Looking for the tools of this cluster…")
+      : !self.tools.data ? waitPage(t, "Looking for the tools of this cluster…", isTiny(self))
         : !tool && self.id && toolsOf(self.tools.data).length ? none(t, "This cluster doesn't have that tool.", "Those it has are on the left, under Tools.")
         : !tool ? none(t, "No tool that Kommand knows was found on this cluster.", "A page appears here by itself for each one installed. One file is enough to add a product: see docs/plugins.md.")
           : self.error && !page ? errorEl(self, t, self.error)
-            : !page ? div().p(20).text_color(t.dim).child(`Reading ${tool.name}…`)
+            : !page ? waitPage(t, `Reading ${tool.name}…`, isTiny(self))
               : v_flex().size_full().min_h(0)
                 .when(page.cards.length > 0 && !isShort(self) && !zoomOf(self), (el) => el.child(div().flex_none().px(20).py(16).border_b_1().border_color(t.border).child(cardsEl(t, "tool", { cards: page.cards, notes }, (title) => { const i = page.tables.findIndex((x) => x.title === title); if (i >= 0) show(self, i); }))))
                 .when(page.tables.length > 0, (el) => el.child(tabs(self, t, page)).child(div().flex_1().min_h(0).child(!line ? list(self, t, table, lines, line)

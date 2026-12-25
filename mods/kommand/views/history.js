@@ -14,6 +14,7 @@ import { moveTo as rowTo } from "../logic/vim.js";
 import { diffLines } from "../logic/ops.js";
 import { PERIODS, periodText, timeText, whenText, place, gaps, inGap, byText, sumMarks, join, atCursor, driftText, comparedText, recordText, kindsText } from "../logic/history.js";
 import { MAUVE, PEACH, RED, YELLOW, GREEN, SIZE, theme, keyCap, mono } from "./look.js";
+import { waitPage, waitLine } from "./emblem.js";
 import { say } from "./resources.js";
 import { openIn } from "./triage.js";
 import { editSpec } from "./edit.js";
@@ -312,7 +313,7 @@ function header(self, t, d) {
     .child(div().text_size(SIZE.head).font_semibold().child("Timeline"))
     .child(div().text_color(t.muted).child(`last ${periodText(self.hours)}`))
     .child(div().flex_1())
-    .when(Boolean(d?.rebuilding), (el) => el.child(div().text_size(SIZE.small).text_color(t.dim).child("reading Argo CD and git…")))
+    .when(Boolean(d?.rebuilding), (el) => el.child(waitLine(t, "reading Argo CD and git…").text_size(SIZE.small)))
     .when(Boolean(rec), (el) => el.child(div().id("his-rec").text_size(SIZE.small).text_color(rec[1]).tooltip([recordText(d), kindsText(d.kinds)].filter(Boolean).join("\n\n")).child(rec[0])));
 }
 
@@ -384,7 +385,7 @@ function detail(self, t, d, e) {
       .when(!comparing, (el) => el.child(div().text_color(e.tone === "warn" ? YELLOW : t.foreground).line_height(1.5).child(e.summary)))
       .when(Boolean(compared), (el) => el.child(note(compared.note, x.sure_from && x.sure_to ? t.dim : YELLOW))))
     .child(v_flex().id("his-diff").flex_1().min_h(0).px(20).py(12).overflow_y_scrollbar().track_scroll(self.diffScroll)
-      .when(!x, (el) => el.child(note("loading…")))
+      .when(!x, (el) => el.child(waitLine(t)))
       .when(Boolean(x?.error), (el) => el.child(note(x.error, RED)))
       .children((x?.commits ?? []).map((c) => h_flex().flex_none().gap(8)
         .child(div().flex_none().text_color(MAUVE).child(c.sha.slice(0, 7))).child(div().flex_1().min_w(0).child(c.subject)).child(note(`${c.author} · ${timeText(c.at)}`))))
@@ -400,7 +401,7 @@ function driftList(self, t) {
   return v_flex().id("his-drift").size_full().p(8).gap(2).overflow_y_scrollbar().track_scroll(self.driftScroll)
     .child(div().px(8).pb(6).font_semibold().child("Differences from git"))
     .when(Boolean(error), (el) => el.child(line(error, RED)))
-    .when(!items, (el) => el.child(line("loading…")))
+    .when(!items, (el) => el.child(waitLine(t).p(14)))
     .when(items?.length === 0 && !error, (el) => el.child(line(argo === false ? "No readable Argo CD on this cluster: nothing to compare with the repository." : "No known difference, neither from Argo CD nor among the objects recorded.")))
     .children((items ?? []).map((d, i) => h_flex().id(`drift-${i}`).flex_none().min_h(26).px(8).gap(10).items_center().rounded(4).cursor_pointer()
       .when(i === self.driftAt, (el) => el.bg(t.selected)).when(i !== self.driftAt, (el) => el.hover((s) => s.bg(t.hover)))
@@ -420,12 +421,12 @@ function body(self, t, d, entries, cur) {
         .child(keyCap(t, "r")).child(self.showRaw ? "hide details" : "show details")))
       .when(Boolean(self.error.raw) && self.showRaw, (el) => el.child(div().text_size(SIZE.small).text_color(t.muted).child(self.error.raw)));
   }
-  if (!d) return v_flex().p(20).text_color(t.dim).child("loading…");
+  if (!d) return waitPage(t);
   if (self.drift) return driftList(self, t);
-  const none = d.lane !== self.lane ? "loading…" : `No known change in the last ${periodText(self.hours)}: - widens the period.`;
+  const none = d.lane !== self.lane ? waitPage(t) : div().p(20).text_color(t.dim).child(`No known change in the last ${periodText(self.hours)}: - widens the period.`);
   return v_flex().size_full().min_h(0)
     .child(split(self, t, { id: "lanes", axis: "y", room: 700, at: 0.42, min: [100, 120] }, { ids: ["lanes"], el: () => lanes(self, t, d, cur) },
-      !entries.length ? { ids: ["none"], el: () => div().p(20).text_color(t.dim).child(none) }
+      !entries.length ? { ids: ["none"], el: () => none }
         : { ids: ["change", "list"], el: () => split(self, t, { id: "list", axis: "x", room: 1100, at: 0.4, min: [220, 260] },
           { ids: ["list"], el: () => v_flex().id("his-list").size_full().p(8).gap(2).overflow_y_scrollbar().track_scroll(self.listScroll).children(entries.map((e) => entryRow(self, t, e, e === cur))) },
           { ids: ["change"], el: () => detail(self, t, d, cur) }) }));

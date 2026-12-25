@@ -34,6 +34,7 @@ pub mod seal;
 pub mod secrets;
 pub mod server;
 pub mod settings;
+pub mod setup;
 pub mod shell;
 pub mod tables;
 pub mod token;

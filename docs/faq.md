@@ -30,9 +30,9 @@ No. Each adds something when it is there.
 
 It is a file on your Mac that only you can read. Secret values never reach it. Credentials elsewhere are masked by the name of their field, so one with an odd name can be kept in clear: treat the file as sensitive. See [your data](production.md#your-data).
 
-### Why only macOS? Why build it myself?
+### Why only macOS?
 
-It started as a tool for one team's Macs. Linux comes after signed builds, which need an Apple developer account and a release process.
+It started as a tool for one team's Macs. Linux comes next.
 
 ### How heavy is it on the API server?
 

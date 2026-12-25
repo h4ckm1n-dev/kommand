@@ -17,6 +17,7 @@ import { keyOf } from "../logic/keys.js";
 import * as reader from "./reader.js";
 import { area, scrollKey, field as textField, toTop } from "./frame.js";
 import { PEACH, RED, YELLOW, SIZE, theme, mono, accented, yamlLook } from "./look.js";
+import { waitPage } from "./emblem.js";
 import { letter } from "./links.js";
 
 export const upgradeSpec = (p) => ({ mod: "kommand", kind: "dialog", modal: true, width: 0.86, height: 0.86, props: { view: "upgrade", ...p } });
@@ -243,7 +244,7 @@ export function render(self) {
         .child(self.repos.length ? `${self.repos.length} ${self.repos.length === 1 ? "repository" : "repositories"}` : "no repository"))))
     .child(diff ? area(self, "up-diff", v_flex().px(20).py(14).font_family(mono()).line_height(1.5).children(diffEls(t, self.lines)))
       : self.step === "edit" ? reader.render(self, t, self.editor)
-        : div().flex_1().p(20).text_color(t.dim).child(self.error ? "" : "loading…"))
+        : div().flex_1().min_h(0).when(!self.error, (el) => el.child(waitPage(t))))
     .when(Boolean(self.error), (el) => el.child(v_flex().id("up-error").flex_none().max_h(180).px(20).py(10).gap(4).border_t_1().border_color(t.border).overflow_y_scrollbar()
       .child(div().text_color(self.error.unknown ? YELLOW : RED).child(self.error.message))
       .when(Boolean(self.error.raw), (x) => x.child(div().text_size(SIZE.small).text_color(t.muted).child(self.error.raw)))))

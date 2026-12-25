@@ -1,4 +1,4 @@
-# Helpers of scripts/install.sh, sourced (POSIX sh); scripts/test-install.sh tests them.
+# Helpers of scripts/install.sh and bundle.sh, sourced (POSIX sh); scripts/test-install.sh tests them.
 
 # Whether kommandd.toml ($1) marks a context prod: a `prod = true` line inside a [clusters.<name>] table.
 # Comments and other tables don't count.
@@ -28,24 +28,6 @@ patch_id() { git patch-id --stable | cut -d' ' -f1; }
 src_diff() {
   git -C "$1" -c diff.noprefix=false -c diff.mnemonicPrefix=false -c diff.algorithm=myers \
     diff --no-ext-diff --no-color -U3 --inter-hunk-context=0 HEAD
-}
-
-# Installs our layout $1 as $2, keeping the window_opacity (0 to 1) $2 has.
-merge_layout() {
-  python3 - "$1" "$2" <<'PY'
-import json, os, sys
-new = json.load(open(sys.argv[1]))
-try:
-    kept = json.load(open(sys.argv[2]))["window_opacity"]
-    if type(kept) in (int, float) and 0 <= kept <= 1:
-        new["window_opacity"] = kept
-except (OSError, ValueError, TypeError, KeyError):
-    pass # none, or broken: ours
-tmp = sys.argv[2] + ".new"
-with open(tmp, "w") as f:
-    json.dump(new, f, indent=2)
-os.replace(tmp, sys.argv[2])
-PY
 }
 
 # Gives the global key $2 to the command $3 in $1 (keys.json), unless one or the other is already set there.

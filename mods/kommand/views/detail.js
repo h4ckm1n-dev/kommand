@@ -9,6 +9,7 @@ import { v_flex, h_flex, EditorState } from "gpui-base";
 import { props, closeOverlay, checking, notify } from "herdr";
 import { call, DOWN } from "../api.js";
 import { PEACH, RED, SIZE, theme, keyCap } from "./look.js";
+import { waitPage } from "./emblem.js";
 import { keyOf, coreKind, ROLLABLE } from "../logic/keys.js";
 import * as reader from "./reader.js";
 import * as nav from "./nav.js";
@@ -151,7 +152,7 @@ export function render(self) {
       .when(Boolean(st.error.raw) && self.showRaw, (el) => el.child(div().text_size(SIZE.small).text_color(t.muted).child(st.error.raw))))
     : st.editor
       ? reader.render(self, t, st.editor)
-      : div().p(20).text_color(t.dim).child("loading…");
+      : waitPage(t);
 
   return v_flex().id("k-detail").size_full().bg(t.popover).text_size(SIZE.body).text_color(t.foreground)
     .child(h_flex().h(52).flex_none().pl(20).pr(48).gap(10).items_center().border_b_1().border_color(t.border)
