@@ -21,6 +21,7 @@ import * as L from "../logic/logs.js";
 import { tokens, pieces } from "../logic/logline.js";
 import { readable } from "../logic/contrast.js";
 import { MAUVE, PEACH, RED, YELLOW, INK, SIZE, theme, keyCap, mono, accented } from "./look.js";
+import { waitPage, waitLine } from "./emblem.js";
 import * as nav from "./nav.js";
 import { split, sizeOf, zoomOf, unzoom, onKey as sizeKey } from "./split.js";
 import { link } from "./links.js";
@@ -959,7 +960,7 @@ function scopePanel(self, t) {
       .child(accented(h_flex().id("lg-apply").h(26).px(10).gap(8).flex_none().items_center().rounded(6).cursor_pointer()).on_click((_e, cx) => { if (!p.changed && !self.defer) leaveField(self, cx); else submit(self, cx, p.q); })
         .child("Show these logs").child(div().text_color(MAUVE).child("↵"))))
     .child(v_flex().id("lg-found").font_family(mono()).flex_1().min_h(0).overflow_y_scrollbar().track_scroll(self.pscroll).px(8)
-      .when(!list.length && !p.error, (el) => el.child(div().p(12).text_color(t.dim).child(p.items ? `No ${noun} by that name` : "loading…")))
+      .when(!list.length && !p.error, (el) => el.child(p.items ? div().p(12).text_color(t.dim).child(`No ${noun} by that name`) : waitLine(t).p(12)))
       .children(list.slice(0, 300).map((x, i) => {
         const on = i === p.at, is = x.all ? !p.picks.size && (p.all || !(p.changed || self.defer)) : L.isPicked(p.picks, x);
         return h_flex().id(`lg-p-${i}`).h(24).flex_none().px(8).gap(10).items_center().rounded(4).cursor_pointer().overflow_hidden().whitespace_nowrap()
@@ -1002,7 +1003,7 @@ function body(self, t) {
   }
   if (self.defer) return h_flex().id("lg-choose").p(20).gap(8).items_center().cursor_pointer().text_color(t.muted).on_click((_e, cx) => { enter(self, cx, self.defer); cx.notify(); }) // the page, left without a choice
     .child(keyCap(t, "↵")).child(`Choose the ${self.defer} to follow`);
-  if (!self.last || self.last.loading) return div().p(20).text_color(t.dim).child("loading…");
+  if (!self.last || self.last.loading) return waitPage(t);
   if (!self.log.lines.length) return nothing(self, t);
   const rows = rowsOf(self);
   const list = v_virtual_list("lg-rows", rows.length, ROW_H, (i) => (rows[i] ? `${rows[i].line.seq}:${rows[i].part}:${rows[i].field ? rows[i].nth : rows[i].sep ? -2 : -1}` : String(i)),

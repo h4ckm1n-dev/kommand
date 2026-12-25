@@ -9,6 +9,7 @@ import { keyOf } from "../logic/keys.js";
 import { moveTo } from "../logic/vim.js";
 import { fmtOf } from "../logic/metrics.js";
 import { fit, PEACH, RED, SIZE, TONE, YELLOW, keyCap, theme } from "./look.js";
+import { waitPage } from "./emblem.js";
 import { logsSpec } from "./logs.js";
 import { confirmSpec } from "./confirm.js";
 import { openShell } from "./term.js";
@@ -82,7 +83,7 @@ export function render(self) {
       .when(c.ports.length > 0, (el) => el.child(div().flex_none().child(c.ports.map((x) => `${x.name ? `${x.name} ` : ""}${x.port}`).join(", ")))))
     .when(Boolean(c.message ?? c.last), (el) => el.child(div().id(`co-m-${i}`).pl(22).truncate().text_size(SIZE.small).text_color(t.muted).tooltip(c.message ?? "")
       .child(c.message ?? `Last run: ${c.last.reason ?? "ended"} (code ${c.last.code})`)));
-  const empty = self.error ? div().text_color(RED).child(self.error.message) : div().text_color(t.dim).child("loading…");
+  const empty = self.error ? div().text_color(RED).child(self.error.message) : waitPage(t);
   return v_flex().id("k-containers").size_full().p(20).gap(10).bg(t.popover).text_size(SIZE.body).text_color(t.foreground)
     .child(h_flex().flex_none().pr(30).gap(10).items_center()
       .child(div().id("co-title").min_w(0).truncate().tooltip(p.name ?? "").text_size(SIZE.title).font_semibold().child(`Containers of ${p.name}`))

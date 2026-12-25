@@ -14,6 +14,7 @@ import { field, leaveField, tell } from "./frame.js";
 import { themesSpec } from "./themes.js";
 import { confirmSpec } from "./confirm.js";
 import { MAUVE, PEACH, RED, SIZE, fit, theme, icon, keyCap, heading, mono } from "./look.js";
+import { waitLine } from "./emblem.js";
 
 const settingsSpec = (on = null) => ({ mod: "kommand", kind: "dialog", width: 1040, height: fit(600), props: { view: "settings", on } });
 
@@ -280,7 +281,7 @@ export function render(self) {
       .child(div().w(280).truncate().flex_none().child(f)).child(div().flex_1().min_w(0).truncate().text_color(t.muted).font_family(f).child("kubectl get pods 0O 1lI => {}"))
       .when(f === at?.value, (el) => el.child(div().text_size(SIZE.micro).text_color(MAUVE).child("current"))))
       : [div().px(10).py(8).text_color(t.dim).child("No font by that name")])
-    : els.length ? els : [div().px(10).py(8).text_color(t.dim).child(finding ? "No setting by that name" : "Reading…")];
+    : els.length ? els : [finding ? div().px(10).py(8).text_color(t.dim).child("No setting by that name") : waitLine(t, "Reading…").px(10).py(8)];
   if (picking) self.scroll.scroll_to_item(self.pickAt);
 
   const box = (glyph) => h_flex().h(32).w(340).px(10).gap(8).items_center().flex_none().rounded(6).border_1().border_color(MAUVE).children(glyph ? [icon(glyph, MAUVE)] : []).child(Input.new(self.input).flex_1().min_w(0));
@@ -306,7 +307,7 @@ export function render(self) {
     .children(problem || edited ? [div().id("set-problem").flex_none().max_h(64).overflow_hidden().px(20).py(8).border_b_1().border_color(t.border).text_size(SIZE.small).text_color(problem ? RED : t.muted).child(problem ?? edited)] : [])
     .child(h_flex().flex_1().min_h(0).items_stretch()
       .child(v_flex().w(190).flex_none().px(10).py(10).gap(2).border_r_1().border_color(t.border).children(SECTIONS.map(side))
-        .children(!self.daemon && !self.error ? [div().px(10).py(8).text_size(SIZE.small).text_color(t.dim).child("Reading kommandd's settings…")] : []))
+        .children(!self.daemon && !self.error ? [waitLine(t, "Reading kommandd's settings…").px(10).py(8).text_size(SIZE.small)] : []))
       .child(v_flex().flex_1().min_w(0).min_h(0)
         .child(v_flex().id("set-list").flex_1().min_h(0).px(10).py(8).overflow_y_scrollbar().track_scroll(self.scroll).children(list))
         .child(v_flex().h(96).flex_none().px(20).gap(8).justify_center().border_t_1().border_color(t.border).children(picking ? [line("↵ uses it · Esc keeps the one you have · a terminal needs letters of one width: those come first")] : below()))))

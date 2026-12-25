@@ -14,6 +14,7 @@ import { moveTo } from "../logic/vim.js";
 import { field } from "./frame.js";
 import { SECTIONS, NAMES, plural, parseQuestion, hygieneItems, policyItems, rightsItems, imageItems } from "../logic/security.js";
 import { MAUVE, GREEN, SIZE, keyCap, theme, TONE } from "./look.js";
+import { waitPage, waitLine } from "./emblem.js";
 import { detailSpec } from "./detail.js";
 import { say } from "./resources.js";
 import { screenHead, screenFoot, errorEl } from "./helm.js";
@@ -226,7 +227,7 @@ function overview(self, t, items, item) {
       .on_click((_e, cx) => { openTool(it.id); cx.notify(); })
       .child(div().text_size(SIZE.title).font_semibold().child(it.text))
       .when(Boolean(mine?.data), (el) => el.child(cardsEl(t, `se-${it.id}`, { cards: mine.data.cards, notes: mine.error ? [mine.error] : notes }, null)))
-      .when(!mine?.data && !mine?.error, (el) => el.child(div().text_color(t.dim).child("reading…")))
+      .when(!mine?.data && !mine?.error, (el) => el.child(waitLine(t, "reading…")))
       .when(Boolean(mine?.error), (el) => el.child(div().text_color(TONE.warn).child(`Not read: ${mine.error}`)))
       .children(notes.map((n) => div().text_size(SIZE.small).text_color(TONE.warn).child(n)));
   }));
@@ -314,7 +315,7 @@ export function render(self) {
   const error = self.section === "overview" ? self.tools?.error : self.section === "images" ? self.scans.error ?? self.error : self.error;
   const body = !ctx() ? div().p(20).text_color(t.dim).child("No context selected: choose a cluster on the left.")
     : error ? errorEl(self, t, error)
-      : waiting ? div().p(20).text_color(t.dim).child("reading…")
+      : waiting ? waitPage(t, "reading…")
         : v_flex().size_full().min_h(0)
           .when(!items.length, (el) => el.child(empty(self, t)))
           .when(items.length > 0 && self.section === "overview", (el) => el.child(overview(self, t, items, item)))

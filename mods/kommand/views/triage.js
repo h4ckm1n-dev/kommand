@@ -17,7 +17,7 @@ import { keyOf } from "../logic/keys.js";
 import { fmtInt, percent, timeScale } from "../logic/charts.js";
 import { byText, whenText } from "../logic/history.js";
 import { ago, ageOf, triageAction, TRIAGE_HINTS, sourceNotes, sourceLines, problemsOf, titleOf, placesOf, impactOf, lasting, seenOnly, causeParts, nextStep, chainOf, podShares, podsRead, checkedOf, blamed, sameCause, effectsOf, beganAt, changesQuery, changesBefore, beforeText, noneBefore, unread, briefQuery } from "../logic/triage.js";
-import { emblem, arrive, wantsStill } from "./emblem.js";
+import { emblem, arrive, wantsStill, waitPage } from "./emblem.js";
 import { shareBar, sparkline, TONE } from "./charts.js";
 import { fmtOf, toneOf } from "../logic/metrics.js";
 import { MAUVE, RED, YELLOW, GREEN, SIZE, keyCap, isShort, isTiny, theme, heading, primary, mono } from "./look.js";
@@ -546,7 +546,7 @@ function body(self, t, list) {
       .when(Boolean(self.error.raw), (el) => el.child(keyHint(self, t, "r", "r", self.showRaw ? "hide the details" : "see the details").ml(-4)))
       .when(Boolean(self.error.raw) && self.showRaw, (el) => el.child(div().text_size(SIZE.small).text_color(t.muted).child(self.error.raw))));
   }
-  if (!self.data || (!list.length && self.data.complete === false)) return v_flex().p(20).text_color(t.dim).child("reading the cluster…");
+  if (!self.data || (!list.length && self.data.complete === false)) return waitPage(t, "reading the cluster…", isTiny(self));
   if (!list.length) return calm(self, t);
   const p = selectedProblem(self), inc = selected(self);
   const axis = axisOf(self, list), side = isSide(self), high = list.length * rowH(self);

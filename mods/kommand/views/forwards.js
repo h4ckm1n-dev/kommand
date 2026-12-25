@@ -8,6 +8,7 @@ import { call, poll } from "../api.js";
 import { keyOf } from "../logic/keys.js";
 import { moveTo } from "../logic/vim.js";
 import { fit, MAUVE, RED, GREEN, SIZE, theme } from "./look.js";
+import { waitPage } from "./emblem.js";
 
 export const forwardsSpec = () => ({ mod: "kommand", kind: "dialog", width: 680, height: fit(380), props: { view: "forwards" } });
 export const urlOf = (f) => `http://127.0.0.1:${f.local}`;
@@ -64,7 +65,7 @@ export function render(self) {
     .when(!f.stopped, (el) => el.child(action(`fw-open-${f.id}`, "open", (_e, cx) => open(self, f, cx))))
     .child(action(`fw-stop-${f.id}`, f.stopped ? "remove" : "stop", (_e, cx) => stop(self, f, cx)));
   const empty = self.error ? div().text_color(RED).child(self.error.message)
-    : div().text_color(t.dim).child(self.data ? "No port forward. In Resources, f on a pod or a service opens one." : "loading…");
+    : self.data ? div().text_color(t.dim).child("No port forward. In Resources, f on a pod or a service opens one.") : waitPage(t);
   return v_flex().id("k-forwards").size_full().p(20).gap(10).bg(t.popover).text_size(SIZE.body).text_color(t.foreground)
     .child(div().flex_none().text_size(SIZE.title).font_semibold().child("Port forwards"))
     .child(v_flex().id("fw-list").flex_1().min_h(0).gap(2).overflow_y_scrollbar().track_scroll(self.area)

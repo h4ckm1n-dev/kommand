@@ -10,6 +10,7 @@ import { diffLines } from "../logic/ops.js";
 import * as reader from "./reader.js";
 import { area, scrollKey, toTop } from "./frame.js";
 import { MAUVE, PEACH, RED, YELLOW, GREEN, SIZE, theme, keyCap, mono } from "./look.js";
+import { waitPage } from "./emblem.js";
 
 export const textSpec = (p) => ({ mod: "kommand", kind: "dialog", width: 0.86, height: 0.86, props: { view: "text", ...p } });
 export const MAX_LINES = 2000; // drawn: a longer diff says how much is not shown
@@ -78,7 +79,7 @@ export function render(self) {
       .when(Boolean(self.error.raw) && self.showRaw, (el) => el.child(div().text_size(SIZE.small).text_color(t.muted).child(self.error.raw))))
     : self.editor ? reader.render(self, t, self.editor)
       : self.lines?.length ? area(self, "tx-lines", v_flex().px(20).py(14).font_family(mono()).line_height(1.5).children(diffEls(t, self.lines)))
-        : div().p(20).text_color(t.dim).child(self.lines ? p.empty ?? "Nothing to show." : "loading…");
+        : self.lines ? div().p(20).text_color(t.dim).child(p.empty ?? "Nothing to show.") : waitPage(t);
   return v_flex().id("k-text").size_full().bg(t.popover).text_size(SIZE.body).text_color(t.foreground)
     .child(h_flex().h(52).flex_none().pl(20).pr(48).gap(10).items_center().border_b_1().border_color(t.border)
       .child(div().id("tx-title").min_w(0).truncate().text_size(SIZE.title).font_semibold().tooltip(p.title ?? "").child(p.title ?? ""))

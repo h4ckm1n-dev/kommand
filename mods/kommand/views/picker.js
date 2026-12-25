@@ -17,6 +17,7 @@ import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import { props, closeOverlay, openOverlay, checking, run, shared, setShared, keys as hostKeys, themes, settings, focused, exec } from "herdr";
 import { call, get, ctx, ns, setCtx, setNs, isProd, isReadOnly, clusterOf, healthNow } from "../api.js";
 import { MAUVE, PEACH, RED, YELLOW, SIZE, fit, pickerSpec, theme, icon, keyCap, heading } from "./look.js";
+import { waitLine } from "./emblem.js";
 import * as nav from "./nav.js";
 import { readTools, openTool } from "./tool.js";
 import { toolsOf } from "../logic/tool.js";
@@ -379,7 +380,7 @@ export function render(self) {
     .when(Boolean(error), (el) => el.child(error))
     .child(h_flex().flex_1().min_h(0).items_stretch()
       .child(v_flex().id("pk-list").flex_1().min_w(0).min_h(0).px(10).py(6).overflow_y_scrollbar().track_scroll(self.scroll)
-        .children(els.length ? els : self.error && !self.said ? [] : [says(waits ? "loading…" : self.said?.note ?? "Nothing by that name")]))
+        .children(els.length ? els : self.error && !self.said ? [] : [waits ? waitLine(t).px(10).py(8) : says(self.said?.note ?? "Nothing by that name")]))
       .when(all && self.width >= PANES, (el) => el.child(h_flex().w(Math.round(self.width * 0.45)).flex_none().min_h(0).items_stretch().border_l_1().border_color(t.border).child(pane(self, list[self.at] ?? (self.said?.verb ? verbEntry(self.said.verb) : null))))))
     .child(h_flex().h(40).flex_none().px(20).gap(16).items_center().border_t_1().border_color(t.border)
       .children(note ? [div().flex_1().min_w(0).truncate().text_size(SIZE.small).text_color(self.note || self.said?.bad ? YELLOW : t.muted).child(note)]

@@ -12,6 +12,7 @@ import { poll, call, get, adoptCtx, ctx, ns, setCtx, setNs, isProd, isReadOnly, 
 import { keyOf } from "../logic/keys.js";
 import { sideRows, stateOf, toggleGroup, togglePin, sawKind, sawNs, startKey, sideKey, hintsFor, GROUPS, keyOfKind } from "../logic/side.js";
 import { MAUVE, PEACH, RED, YELLOW, GREEN, SIZE, stopDrag, theme, icon } from "./look.js";
+import { waitLine } from "./emblem.js";
 import { resource } from "./resources.js";
 import { sessions } from "./term.js";
 import * as nav from "./nav.js";
@@ -302,7 +303,7 @@ export function render(self) {
     ? h_flex().id("side-down").px(8).gap(8).items_center().text_color(RED).tooltip(self.error.raw ?? self.error.message)
       .child(div().w(12).flex_none().child("●")).child(div().flex_1().truncate().child(self.error.message ?? DOWN))
     : !self.data
-      ? div().px(8).text_color(t.dim).child("loading…")
+      ? waitLine(t).px(8)
       : rows.foot.length ? null : div().px(8).text_color(t.dim).child("no context in the kubeconfig");
 
   const hints = () => h_flex().w_full().flex_wrap().pl(2).pr(12).pt(6).gap_x(6).gap_y(2).text_size(SIZE.small)

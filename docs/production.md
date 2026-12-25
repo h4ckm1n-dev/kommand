@@ -90,7 +90,7 @@ Lines read in Logs stay in memory until you save them.
 |---|---|
 | The daemon doesn't answer | `launchctl kickstart -k gui/$(id -u)/dev.kommand.kommandd`, then read its logs |
 | A cluster can't be reached | Check the VPN, then `kubectl --context <name> version`. Kommand gives up connecting after 5 s |
-| Login fails here but works in your shell | The daemon has an old `PATH` or `KUBECONFIG`: run `scripts/install.sh` again |
+| Login fails here but works in your shell | The daemon has an old `PATH` or `KUBECONFIG`: run `/Applications/Kommand.app/Contents/Resources/bin/kommandd setup` |
 | No CPU or memory columns | metrics-server is missing; the page says why |
 | Applications stays empty | It waits for pods, workloads and Argo CD to be read once, because partial groups would be wrong |
 | A change is refused as out of date | Someone changed the object since you opened it: open it again |
@@ -101,7 +101,7 @@ Lines read in Logs stay in memory until you save them.
 
 ## Update and remove
 
-Update: get the new sources, then `scripts/install.sh`. Settings, keys and history are kept.
+Update: replace the app in Applications, or get the new sources and run `scripts/install.sh`. Settings, keys and history are kept.
 
 Remove, after changing the path if your app is in `~/Applications`:
 

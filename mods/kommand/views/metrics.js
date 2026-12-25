@@ -9,6 +9,7 @@ import { call, poll } from "../api.js";
 import { keyOf } from "../logic/keys.js";
 import { columnsOf, fmtOf, sharesOf, toneOf } from "../logic/metrics.js";
 import { fit, MAUVE, RED, YELLOW, SIZE, theme } from "./look.js";
+import { waitPage } from "./emblem.js";
 import { area, scrollKey } from "./frame.js";
 
 export const metricsSpec = (p) => ({ mod: "kommand", kind: "dialog", width: 720, height: fit(480), props: { view: "metrics", ...p } });
@@ -76,7 +77,7 @@ export function render(self) {
         .on_click((_e, cx) => { self.at = i; cx.notify(); }).child(s.label)))))
     .child(area(self, "mx-body", v_flex().gap(14)
     .when(Boolean(problem), (el) => el.child(div().flex_none().text_color(RED).child(problem.message)))
-    .when(!d && !problem, (el) => el.child(div().text_color(t.dim).child("loading…")))
+    .when(!d && !problem, (el) => el.child(waitPage(t)))
     .when(Boolean(none), (el) => el.child(div().text_color(t.muted).child(d.note?.message ?? waiting)))
     .when(Boolean(raw), (el) => el.child(div().flex_none().text_size(SIZE.small).text_color(t.dim).child(self.showRaw ? raw : "r: show details")))
     .when(Boolean(d) && !none, (el) => el.child(chart(t, "cpu", "CPU", d.usage?.cpu, points, p.kind === "Node" ? d.usage?.cpu?.allocatable : null)).child(chart(t, "mem", "Memory", d.usage?.mem, points, p.kind === "Node" ? d.usage?.mem?.allocatable : null)))))

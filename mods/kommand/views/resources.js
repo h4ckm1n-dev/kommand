@@ -22,6 +22,7 @@ import { cellOf, sharesOf, toneOf } from "../logic/metrics.js";
 import { saveAs } from "./save.js";
 import { isCordoned, activityLines } from "../logic/nodes.js";
 import { MAUVE, RED, YELLOW, SIZE, isTiny, theme, keyCap, TONE, CARD } from "./look.js";
+import { waitPage } from "./emblem.js";
 import { confirmSpec } from "./confirm.js";
 import { detailSpec } from "./detail.js";
 import { editSpec } from "./edit.js";
@@ -711,7 +712,7 @@ function body(self, t, res, rows, cols) {
       .when(self.error.kind === "bad_filter" || (self.error.kind === "bad_request" && Boolean(parseFilter(self.q.filter).labels)),
         (el) => el.child(div().text_size(SIZE.small).text_color(t.dim).child("Esc clears the filter."))));
   }
-  if (!self.table || !current(self)) return v_flex().p(20).text_color(t.dim).child("loading…");
+  if (!self.table || !current(self)) return waitPage(t, "loading…", isTiny(self));
   if (!rows.length) {
     const where = res.namespaced && ns() ? ` in ${ns()}` : "";
     const f = parseFilter(self.q.filter);
@@ -719,7 +720,7 @@ function body(self, t, res, rows, cols) {
       : f.filter ? `No results for "${f.filter}"`
       : self.table.complete === false ? "loading…"
         : f.labels ? `No ${res.kind}${where} with -l ${f.labels}` : `No ${res.kind}${where}`;
-    return v_flex().p(20).text_color(t.dim).child(text);
+    return text === "loading…" ? waitPage(t, text, isTiny(self)) : v_flex().p(20).text_color(t.dim).child(text);
   }
   const list = v_virtual_list("res-rows", rows.length, ROW_H, (i) => rows[i]?.uid ?? String(i),
     (range) => rows.slice(range.start, range.end).map((r, j) => rowEl(self, t, cols, r, range.start + j)))

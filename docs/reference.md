@@ -275,35 +275,41 @@ under a header that says what they are and lack, `l` opens them in a terminal, `
 It never says "0 errors" without the lines read, since when, and what isn't read. It holds the same 50,000 lines as kommandd, which filters and
 searches them; only the rows on screen are coloured (`logic/logline.js`). A hidden window keeps its session; if kommandd restarted, the lines, marks and
 place stay, and what follows comes under "session resumed at …", which says when lines may be missing before it. `Esc` leaves the field, then the selection, then the enlarged lines, then the search, then closes; so do `q` and ✕.
+A wait looks the same everywhere: `waitPage` and `waitLine` in `views/emblem.js`.
 The look: `views/look.js` has the sizes, accents and shared pieces, all derived from the current theme, and `icons/` our own line
 icons. Surfaces are flat, parted by thin lines; red, yellow and green only ever say a state. The top bar's `◐` opens the
 themes (`views/themes.js`): every theme the host knows and Ghostty's, previewed on the app itself; `↵` keeps one, `Esc` gives back the previous.
 The settings (`⌘,`, or any of them by name in `⌘K`; `views/settings.js`, `logic/settings.js`) have no Save: `← →` change a value at once, `⌫` gives the default back,
 `u` undoes, `o` opens the file. Each value stays in the file it always had: `settings.json`, `layouts/kommand.json` or `kommandd.toml`.
 `layouts/kommand.json` is the window; `defaults/` holds the app home's `settings.json`, `keys.json`
-and `themes/Catppuccin Mocha.json` (Mocha's named colors, dim = `#9399b2`), all copied by the installer.
+and `themes/Catppuccin Mocha.json` (Mocha's named colors, dim = `#9399b2`), all copied by `kommandd setup`.
 
 ## Install (macOS)
 
 ```sh
 scripts/install.sh        # builds, installs, starts kommandd; run again to update
 scripts/check-bundle.sh   # checks the bundle, the app home and kommandd
+scripts/make-dmg.sh       # dist/Kommand-<version>-arm64.dmg, signed; installs nothing
 open -a Kommand
 ```
 
-`install.sh` builds herdr-app from tag `v0.1.18` with `app/patches/kommand.patch` in
+`bundle.sh` builds herdr-app from tag `v0.1.18` with `app/patches/kommand.patch` in
 `~/.cache/kommand` (own `CARGO_TARGET_DIR`, Zig 0.16, never with `HERDR_APP_RELEASE`: no self-update, no
 telemetry; it refuses to run if that variable is set or the disk has under 4 GiB free for a first build) and
-kommandd in release. It assembles `Kommand.app` in `~/Applications`, or over the copy in `/Applications` when there
-is one, so the app you open is the one updated
-(herdr-app as `Contents/MacOS/Kommand`, kommandd in `Contents/Resources/bin`, `app/Kommand.icns` from
-`app/kommand.svg` by `scripts/make-icon.sh`, `LSEnvironment` = `HERDR_APP_HOME=~/.config/kommand`,
-`HC_SESSION=kommand`, the build recorded in `Contents/Resources/build-info.txt`), signs it ad hoc and registers
-it. It copies the mod, layout and theme into `~/.config/kommand` (settings, keys and `kommandd.toml` only when
-absent; the toml template names no cluster), makes `kommand` the shown layout, and installs the LaunchAgent
-from the bundle's kommandd. The new bundle is built whole in `~/Applications/.Kommand.new` and swapped in by one
+kommandd in release. It assembles `Kommand.app`: herdr-app as `Contents/MacOS/Kommand`, and in `Contents/Resources`
+kommandd (`bin/`), what the app home starts with (`home/`), the licences (`licenses/`), the icon (made from `app/kommand.svg` by
+`scripts/make-icon.sh`) and the build (`build-info.txt`). It holds no path of the Mac it was built on in its settings, so it suits any user.
+
+`install.sh` puts it in `~/Applications`, or over the copy in `/Applications` when there is one, so the app you open is the one updated,
+signed ad hoc. The new bundle is built whole in `.Kommand.new` beside it and swapped in by one
 rename; if macOS refuses (App Management), install stops with the old app intact: allow your terminal in
-System Settings › Privacy & Security › App Management, then run it again.
+System Settings › Privacy & Security › App Management, then run it again. `make-dmg.sh` signs it with a Developer ID and puts it in a disk image.
+
+`kommandd setup` (`kommandd/src/setup.rs`) does the rest: it copies the mod, layout and theme into `~/.config/kommand` (settings, keys and `kommandd.toml` only when
+absent; the toml template names no cluster), makes `kommand` the shown layout, and installs the LaunchAgent for the kommandd beside it.
+`install.sh` runs it, and so does the app when it opens, with `--if-needed`: only when `~/.config/kommand/.installed-from` names another build or place,
+or the LaunchAgent is gone. It refuses to run from a disk image, whose path would not last. Without `HERDR_APP_HOME` in its environment, the app takes `~/.config/kommand` and the
+herdr-core session `kommand`; with it, that home is yours to prepare.
 
 The window is 80 % opaque by default. To change it: `⌘,` › Appearance › Window opacity
 (`window_opacity` in `~/.config/kommand/layouts/kommand.json`); updates keep your value.
@@ -316,12 +322,11 @@ takes herdr's old shortcuts out of your `keys.json`, but those you gave another 
 
 To change the patch: edit `~/.cache/kommand/herdr-app`, then `. scripts/install-lib.sh; src_diff ~/.cache/kommand/herdr-app > app/patches/kommand.patch`.
 
-launchd starts kommandd without your shell's environment, so `install.sh` passes it your login shell's
+launchd starts kommandd without your shell's environment, so `setup` asks your shell for
 `KUBECONFIG` (merged files, `a:b`) and `PATH` (kubeconfig exec plugins: gcloud SDK, asdf/mise shims,
-`~/.local/bin`…), completed by the values of the shell running the installer (which read `~/.zshrc`). They are
+`~/.local/bin`…): the interactive one first, since most set them in `~/.zshrc`, then the login one if that takes over 8 s. `install.sh` passes its own shell's instead. They are
 written into the LaunchAgent (`EnvironmentVariables`); with no `KUBECONFIG`, kommandd reads `~/.kube/config`.
-After changing either, run `install.sh` again, or by hand:
-`~/Applications/Kommand.app/Contents/Resources/bin/kommandd agent install --env KUBECONFIG=… --env PATH=…`
+After changing either, run `…/Kommand.app/Contents/Resources/bin/kommandd setup`, with `--env KUBECONFIG=… --env PATH=…` to choose them until the next update, which asks your shell again (if it does not answer, the values in place stay)
 (only these two keys are accepted; a missing `PATH` falls back to Homebrew's and the system's). On start the top bar opens the Triage tab, making its space on a fresh app home
 (`logic/startup.js`). A context whose name contains `prod` is prod; mark any other in the settings
 (`⌘,` › Clusters › Production).

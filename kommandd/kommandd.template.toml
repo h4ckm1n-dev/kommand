@@ -1,0 +1,12 @@
+# kommandd: written once when Kommand is installed, then yours. kommandd reads it when it starts:
+#   launchctl kickstart -k gui/$(id -u)/dev.kommand.kommandd
+#
+# listen = "127.0.0.1:47390"   # loopback only
+#
+# Per kube context, by its kubeconfig name. With no section, a context is prod when its name
+# contains "prod", and prod means strict confirmation.
+#
+# [clusters.<context>]
+# mode = "normal"      # or "read-only": no write, delete, exec, attach or port-forward
+# confirm = "normal"   # or "strict": type the object's name to confirm
+# prod = true          # peach in the UI, strict confirmation

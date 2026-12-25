@@ -72,15 +72,6 @@ echo c >> "$g/f"
 [ "$(src_diff "$g" | patch_id)" != "$(patch_id < "$t/p")" ] || fail "patch_id: an edit on top is seen"
 echo "ok patch_id tells patched sources from clean or edited ones"
 
-echo '{"id": "root", "window_opacity": 0.8}' > "$t/ours"
-opacity() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["window_opacity"])' "$t/theirs"; }
-for c in '{"window_opacity": 0.5}=0.5' '{"window_opacity": "0.9"}=0.8' '{"window_opacity": 7}=0.8' 'null=0.8' '{broken=0.8'; do
-  printf '%s' "${c%=*}" > "$t/theirs"; merge_layout "$t/ours" "$t/theirs" || fail "merge_layout ${c%=*}"
-  [ "$(opacity)" = "${c##*=}" ] || fail "merge_layout ${c%=*} gives $(opacity)"
-done
-rm "$t/theirs"; merge_layout "$t/ours" "$t/theirs"; [ "$(opacity)" = 0.8 ] || fail "merge_layout first install"
-echo "ok merge_layout keeps a valid opacity, repairs the rest"
-
 key() { python3 -c 'import json,sys; k=json.load(open(sys.argv[1])); print(k["global"].get("cmd-l"), len(k["global"]))' "$t/keys"; }
 for c in '{"global": {"cmd-k": "a"}}=kommand.sidebar 2' '{"global": {"cmd-l": "mine"}}=mine 1' '{"global": {"cmd-j": "kommand.sidebar"}}=None 1' '{"global": {}, "terminal": {"cmd-l": "x"}}=None 0' '{"global": {"cmd-j": {"command": "kommand.sidebar"}}}=None 1'; do
   printf '%s' "${c%=*}" > "$t/keys"; add_key "$t/keys" cmd-l kommand.sidebar || fail "add_key ${c%=*}"

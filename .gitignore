@@ -2,3 +2,4 @@
 /.claude/worktrees/
 .trail/cache/
 __pycache__/
+/dist

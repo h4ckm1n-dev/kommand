@@ -9,6 +9,7 @@ use kommandd::{
     history::History,
     kube::Kube,
     server::{router, AppState},
+    setup,
     token::{self, KeychainStore},
     triage::Triage,
 };
@@ -32,6 +33,16 @@ enum Cmd {
     Agent {
         #[command(subcommand)]
         action: AgentCmd,
+    },
+    /// Prepares ~/.config/kommand and the launchd agent, from the Kommand.app this program is in.
+    Setup {
+        /// Only after an install or an update; what goes wrong is said in a window.
+        #[arg(long)]
+        if_needed: bool,
+        /// Variable launchd gives to kommandd, KEY=VALUE (repeatable): KUBECONFIG and PATH
+        /// only. With none, both are asked to your shell.
+        #[arg(long = "env", value_name = "KEY=VALUE")]
+        env: Vec<String>,
     },
     /// Opens a text of the cluster in the editor ($VISUAL, $EDITOR, else nvim).
     Text(editor::Object),
@@ -67,6 +78,46 @@ fn uid() -> Result<u32> {
         .trim()
         .parse()
         .context("unreadable uid")
+}
+
+fn run_setup(if_needed: bool, env: &[String]) -> Result<()> {
+    let exe = std::env::current_exe()?.canonicalize()?;
+    if setup::passing(&exe) {
+        let say = "Move Kommand to the Applications folder, then open it from there.";
+        eprintln!("{say}");
+        if if_needed {
+            setup::tell(say);
+        }
+        std::process::exit(setup::MOVE_ME);
+    }
+    let s = setup::Setup {
+        resources: setup::resources(&exe)?,
+        home: config::default_home(),
+        agents_dir: agent::default_agents_dir(),
+        uid: uid()?,
+        lc: &agent::RealLaunchctl,
+    };
+    if if_needed && s.is_done() {
+        return Ok(());
+    }
+    let env = if env.is_empty() {
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+        setup::login_env(&shell).unwrap_or_else(|partial| {
+            if let Some(env) = setup::agent_env(&s.agents_dir) {
+                return env; // an update: what worked so far
+            }
+            let say = "Your shell did not answer in time, so Kommand may not know your KUBECONFIG or PATH. If a cluster is missing, run this in a terminal:\n\n/Applications/Kommand.app/Contents/Resources/bin/kommandd setup --env \"KUBECONFIG=$KUBECONFIG\" --env \"PATH=$PATH\"";
+            eprintln!("{say}");
+            if if_needed {
+                setup::tell(say);
+            }
+            partial
+        })
+    } else {
+        agent::AgentEnv::parse(env)?
+    };
+    s.run(&env)
+        .context("Kommand could not finish its installation")
 }
 
 fn run_agent(action: AgentCmd) -> Result<()> {
@@ -118,6 +169,13 @@ async fn main() -> Result<()> {
     match Cli::parse().command {
         Cmd::Serve { config: path } => serve(path).await,
         Cmd::Agent { action } => run_agent(action),
+        Cmd::Setup { if_needed, env } => {
+            let done = run_setup(if_needed, &env);
+            if let (true, Err(e)) = (if_needed, &done) {
+                setup::tell(&format!("{e:#}"));
+            }
+            done
+        }
         Cmd::Text(o) => in_terminal(|| {
             let cfg = config::load(&config::default_path())?;
             let token = token::SecretStore::get(&KeychainStore)?

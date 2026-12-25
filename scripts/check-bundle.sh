@@ -26,17 +26,13 @@ check "Info.plist CFBundleName = Kommand" is CFBundleName Kommand
 check "Info.plist CFBundleIdentifier = dev.kommand.app" is CFBundleIdentifier dev.kommand.app
 check "Info.plist CFBundleIconFile = Kommand" is CFBundleIconFile Kommand
 check "Info.plist CFBundleExecutable = Kommand" is CFBundleExecutable Kommand
-check "LSEnvironment HERDR_APP_HOME = $HOME_DIR" is LSEnvironment:HERDR_APP_HOME "$HOME_DIR"
-check "LSEnvironment HC_SESSION = kommand" is LSEnvironment:HC_SESSION kommand
-if [ -f "$PLIST" ] && ! key LSEnvironment:HERDR_RELEASES_URL >/dev/null; then
-  ok "LSEnvironment has no HERDR_RELEASES_URL"
-else
-  ko "LSEnvironment has no HERDR_RELEASES_URL"
-fi
+if [ -f "$PLIST" ] && ! key LSEnvironment >/dev/null; then ok "Info.plist sets no environment"; else ko "Info.plist sets no environment"; fi
+check "Contents/Resources/home: what a first start copies" test -f "$APP/Contents/Resources/home/mods/kommand/mod.json"
+check "Contents/Resources/licenses" test -s "$APP/Contents/Resources/licenses/kommandd-third-party.txt"
 check "build-info: herdr-app tag v0.1.18" has_line "herdr_app_tag=v0.1.18"
 check "herdr-app knows window_opacity" grep -q window_opacity "$APP/Contents/MacOS/Kommand"
 check "build-info: built without HERDR_APP_RELEASE" has_line "HERDR_APP_RELEASE=unset"
-check "codesign verifies" codesign --verify --strict "$APP"
+check "codesign verifies" codesign --verify --deep --strict "$APP"
 
 check "app home: layouts/kommand.json" test -f "$HOME_DIR/layouts/kommand.json"
 check "app home: mods/kommand" test -f "$HOME_DIR/mods/kommand/mod.json"
