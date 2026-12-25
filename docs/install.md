@@ -18,6 +18,7 @@
 1. Download the `.dmg` from the [releases](https://github.com/h4ckm1n-dev/kommand/releases). To check it, compare `shasum -a 256 Kommand-*.dmg` with the `.sha256` file beside it.
 2. Open it and drag Kommand into Applications.
 3. Open Kommand from Applications, not from the disk image.
+4. The app is signed but not yet notarized by Apple, so macOS blocks it the first time. Open System Settings › Privacy & Security, and click **Open Anyway** next to Kommand.
 
 The first time it opens, and after each update, the app prepares `~/.config/kommand` and starts its daemon with launchd. It asks your shell for `KUBECONFIG` and `PATH`, so it runs your `~/.zshrc` once.
 

@@ -81,6 +81,7 @@ You need a Mac with Apple silicon, a kubeconfig and `kubectl`.
 
 1. Download `Kommand-0.1.0-arm64.dmg` from the [releases](https://github.com/h4ckm1n-dev/kommand/releases).
 2. Drag Kommand into Applications, then open it from there.
+3. macOS blocks it the first time, because Apple has not notarized it yet: System Settings › Privacy & Security › **Open Anyway**.
 
 Or build it, with Rust, Zig 0.16 and 4 GiB of free disk:
 

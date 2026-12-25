@@ -18,6 +18,7 @@ The first public version. For Macs with Apple silicon, as a disk image or built 
 
 ### Known limits
 
+- Signed, but not yet notarized by Apple: macOS asks you to allow it the first time ([how](docs/install.md#install)).
 - No automatic update: download the new version and replace the app. Settings and history are kept.
 - The terminals need herdr-core, which the first window offers to install.
 - Intel Macs and Linux are not supported yet.
